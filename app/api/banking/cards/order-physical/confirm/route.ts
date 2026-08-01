@@ -15,9 +15,15 @@ import {
   createPhysicalCardOrder,
 } from "@/lib/cards/card-order-service";
 import {
+  CardServiceError,
+} from "@/lib/cards/errors";
+import {
   createKycJsonResponse,
   requireKycUser,
 } from "@/lib/kyc/server";
+import {
+  sendPhysicalCardRequestedNotifications,
+} from "@/lib/mail/cards";
 import {
   prisma,
 } from "@/lib/prisma";
@@ -26,7 +32,8 @@ export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 export const revalidate = 0;
 
-const QUOTE_CURRENCY = "EUR";
+const QUOTE_CURRENCY =
+  "EUR";
 
 const SUPPORTED_CARD_PRODUCTS = [
   "novera-visa-debit",
@@ -53,147 +60,184 @@ type ShippingMethodConfiguration =
     estimatedDelivery: string;
   }>;
 
-const quoteValuesSchema = z
-  .object({
-    productId: z.enum(
-      SUPPORTED_CARD_PRODUCTS,
-    ),
+type EmailDeliverySummary =
+  Readonly<{
+    attempted: boolean;
+    customerSent: boolean;
+    customerMessageId: string | null;
+    customerError: string | null;
+    administratorRecipients: number;
+    administratorSent: number;
+    administratorErrors: string[];
+  }>;
 
-    accountId: z
-      .string()
-      .trim()
-      .min(1)
-      .max(191),
+const quoteValuesSchema =
+  z
+    .object({
+      productId:
+        z.enum(
+          SUPPORTED_CARD_PRODUCTS,
+        ),
 
-    cardholderName: z
-      .string()
-      .trim()
-      .min(2)
-      .max(80),
+      accountId:
+        z
+          .string()
+          .trim()
+          .min(1)
+          .max(191),
 
-    addressLine1: z
-      .string()
-      .trim()
-      .min(3)
-      .max(255),
+      cardholderName:
+        z
+          .string()
+          .trim()
+          .min(2)
+          .max(80),
 
-    addressLine2: z
-      .string()
-      .trim()
-      .max(255),
+      addressLine1:
+        z
+          .string()
+          .trim()
+          .min(3)
+          .max(255),
 
-    city: z
-      .string()
-      .trim()
-      .min(2)
-      .max(120),
+      addressLine2:
+        z
+          .string()
+          .trim()
+          .max(255),
 
-    stateOrRegion: z
-      .string()
-      .trim()
-      .max(120),
+      city:
+        z
+          .string()
+          .trim()
+          .min(2)
+          .max(120),
 
-    postalCode: z
-      .string()
-      .trim()
-      .min(3)
-      .max(32),
+      stateOrRegion:
+        z
+          .string()
+          .trim()
+          .max(120),
 
-    countryCode: z
-      .string()
-      .trim()
-      .length(2)
-      .transform((value) =>
-        value.toUpperCase(),
-      ),
+      postalCode:
+        z
+          .string()
+          .trim()
+          .min(3)
+          .max(32),
 
-    phone: z
-      .string()
-      .trim()
-      .min(7)
-      .max(32),
+      countryCode:
+        z
+          .string()
+          .trim()
+          .length(2)
+          .transform(
+            (value) =>
+              value.toUpperCase(),
+          ),
 
-    shippingMethodId: z.enum(
-      SUPPORTED_SHIPPING_METHODS,
-    ),
+      phone:
+        z
+          .string()
+          .trim()
+          .min(7)
+          .max(32),
 
-    termsAccepted:
-      z.literal(true),
-  })
-  .strict();
+      shippingMethodId:
+        z.enum(
+          SUPPORTED_SHIPPING_METHODS,
+        ),
 
-const quotePayloadSchema = z
-  .object({
-    quoteId: z
-      .string()
-      .uuid(),
+      termsAccepted:
+        z.literal(true),
+    })
+    .strict();
 
-    userId: z
-      .string()
-      .trim()
-      .min(1),
+const quotePayloadSchema =
+  z
+    .object({
+      quoteId:
+        z
+          .string()
+          .uuid(),
 
-    values:
-      quoteValuesSchema,
+      userId:
+        z
+          .string()
+          .trim()
+          .min(1),
 
-    cardFee: z
-      .string()
-      .regex(
-        /^\d+(?:\.\d{1,2})?$/,
-      ),
+      values:
+        quoteValuesSchema,
 
-    shippingFee: z
-      .string()
-      .regex(
-        /^\d+(?:\.\d{1,2})?$/,
-      ),
+      cardFee:
+        z
+          .string()
+          .regex(
+            /^\d+(?:\.\d{1,2})?$/,
+          ),
 
-    taxAmount: z
-      .string()
-      .regex(
-        /^\d+(?:\.\d{1,2})?$/,
-      ),
+      shippingFee:
+        z
+          .string()
+          .regex(
+            /^\d+(?:\.\d{1,2})?$/,
+          ),
 
-    totalAmount: z
-      .string()
-      .regex(
-        /^\d+(?:\.\d{1,2})?$/,
-      ),
+      taxAmount:
+        z
+          .string()
+          .regex(
+            /^\d+(?:\.\d{1,2})?$/,
+          ),
 
-    currency:
-      z.literal(
-        QUOTE_CURRENCY,
-      ),
+      totalAmount:
+        z
+          .string()
+          .regex(
+            /^\d+(?:\.\d{1,2})?$/,
+          ),
 
-    estimatedDelivery: z
-      .string()
-      .trim()
-      .min(1)
-      .max(80),
+      currency:
+        z.literal(
+          QUOTE_CURRENCY,
+        ),
 
-    issuedAt: z
-      .string()
-      .datetime(),
+      estimatedDelivery:
+        z
+          .string()
+          .trim()
+          .min(1)
+          .max(80),
 
-    expiresAt: z
-      .string()
-      .datetime(),
-  })
-  .strict();
+      issuedAt:
+        z
+          .string()
+          .datetime(),
 
-const confirmationSchema = z
-  .object({
-    quoteToken: z
-      .string()
-      .trim()
-      .min(20)
-      .max(20_000),
+      expiresAt:
+        z
+          .string()
+          .datetime(),
+    })
+    .strict();
 
-    idempotencyKey: z
-      .string()
-      .uuid(),
-  })
-  .strict();
+const confirmationSchema =
+  z
+    .object({
+      quoteToken:
+        z
+          .string()
+          .trim()
+          .min(20)
+          .max(20_000),
+
+      idempotencyKey:
+        z
+          .string()
+          .uuid(),
+    })
+    .strict();
 
 type QuotePayload =
   z.infer<
@@ -205,7 +249,9 @@ function getQuoteSecret(): string {
     process.env
       .CARD_ORDER_QUOTE_SECRET
       ?.trim() ||
-    process.env.AUTH_SECRET?.trim() ||
+    process.env
+      .AUTH_SECRET
+      ?.trim() ||
     process.env
       .NEXTAUTH_SECRET
       ?.trim();
@@ -226,33 +272,64 @@ function getQuoteSecret(): string {
   return "development-card-order-secret-change-me";
 }
 
+function getApplicationUrl(): string {
+  const configuredUrl =
+    process.env
+      .NEXT_PUBLIC_APP_URL
+      ?.trim() ||
+    process.env
+      .APP_URL
+      ?.trim();
+
+  if (configuredUrl) {
+    return configuredUrl.replace(
+      /\/+$/,
+      "",
+    );
+  }
+
+  return process.env.NODE_ENV ===
+    "production"
+    ? "https://my-novera.com"
+    : "http://localhost:3000";
+}
+
 function getShippingMethod(
   id: ShippingMethodId,
 ): ShippingMethodConfiguration {
   switch (id) {
     case "free":
       return {
-        id: "free",
-        name: "Free Delivery",
-        fee: 0,
+        id:
+          "free",
+        name:
+          "Free Delivery",
+        fee:
+          0,
         estimatedDelivery:
           "15–30 business days",
       };
 
     case "standard":
       return {
-        id: "standard",
-        name: "Standard Delivery",
-        fee: 4.99,
+        id:
+          "standard",
+        name:
+          "Standard Delivery",
+        fee:
+          4.99,
         estimatedDelivery:
           "5–10 business days",
       };
 
     case "express":
       return {
-        id: "express",
-        name: "Express Delivery",
-        fee: 14.99,
+        id:
+          "express",
+        name:
+          "Express Delivery",
+        fee:
+          14.99,
         estimatedDelivery:
           "2–4 business days",
       };
@@ -281,13 +358,30 @@ function getCardNetwork(
   }
 }
 
+function getCardProductName(
+  productId: CardProductId,
+): string {
+  switch (productId) {
+    case "novera-mastercard-debit":
+      return "Novera Mastercard Debit";
+
+    case "novera-visa-debit":
+      return "Novera Visa Debit";
+  }
+}
+
 function roundMoney(
   value: number,
 ): number {
-  return Math.round(
-    (value + Number.EPSILON) *
-      100,
-  ) / 100;
+  return (
+    Math.round(
+      (
+        value +
+        Number.EPSILON
+      ) *
+        100,
+    ) / 100
+  );
 }
 
 function compareMoney(
@@ -295,7 +389,9 @@ function compareMoney(
   secondValue: number,
 ): boolean {
   const parsedValue =
-    Number(firstValue);
+    Number(
+      firstValue,
+    );
 
   if (
     !Number.isFinite(
@@ -306,8 +402,12 @@ function compareMoney(
   }
 
   return (
-    roundMoney(parsedValue) ===
-    roundMoney(secondValue)
+    roundMoney(
+      parsedValue,
+    ) ===
+    roundMoney(
+      secondValue,
+    )
   );
 }
 
@@ -316,19 +416,70 @@ function formatMoney(
   currency: string,
 ): string {
   const numericAmount =
-    Number(amount);
+    Number(
+      amount,
+    );
 
   return new Intl.NumberFormat(
     "en-IE",
     {
-      style: "currency",
+      style:
+        "currency",
+
       currency,
     },
   ).format(
-    Number.isFinite(numericAmount)
+    Number.isFinite(
+      numericAmount,
+    )
       ? numericAmount
       : 0,
   );
+}
+
+function maskLast4(
+  last4: string,
+): string {
+  const normalized =
+    last4
+      .replace(
+        /\D/g,
+        "",
+      )
+      .slice(-4)
+      .padStart(
+        4,
+        "0",
+      );
+
+  return `•••• •••• •••• ${normalized}`;
+}
+
+function buildDeliveryAddress(
+  input: Readonly<{
+    line1: string;
+    line2?: string | null;
+    city: string;
+    stateRegion?: string | null;
+    postalCode: string;
+    countryCode: string;
+  }>,
+): string {
+  return [
+    input.line1,
+    input.line2,
+    input.city,
+    input.stateRegion,
+    input.postalCode,
+    input.countryCode,
+  ]
+    .map(
+      (value) =>
+        value?.trim() ??
+        "",
+    )
+    .filter(Boolean)
+    .join(", ");
 }
 
 function verifyQuoteToken(
@@ -339,7 +490,8 @@ function verifyQuoteToken(
       token.split(".");
 
     if (
-      segments.length !== 2
+      segments.length !==
+      2
     ) {
       return null;
     }
@@ -361,8 +513,12 @@ function verifyQuoteToken(
         "sha256",
         getQuoteSecret(),
       )
-        .update(encodedPayload)
-        .digest("base64url");
+        .update(
+          encodedPayload,
+        )
+        .digest(
+          "base64url",
+        );
 
     const receivedBuffer =
       Buffer.from(
@@ -396,7 +552,9 @@ function verifyQuoteToken(
       Buffer.from(
         encodedPayload,
         "base64url",
-      ).toString("utf8");
+      ).toString(
+        "utf8",
+      );
 
     const rawPayload: unknown =
       JSON.parse(
@@ -434,10 +592,13 @@ function verifyQuoteToken(
       !Number.isFinite(
         expiresAt,
       ) ||
-      expiresAt <= Date.now() ||
+      expiresAt <=
+        Date.now() ||
       issuedAt >
-        Date.now() + 60_000 ||
-      expiresAt <= issuedAt
+        Date.now() +
+          60_000 ||
+      expiresAt <=
+        issuedAt
     ) {
       return null;
     }
@@ -459,13 +620,15 @@ function verifyQuoteAmounts(
 
   const cardFee =
     getCardFee(
-      quote.values.productId,
+      quote.values
+        .productId,
     );
 
   const shippingFee =
     shippingMethod.fee;
 
-  const taxAmount = 0;
+  const taxAmount =
+    0;
 
   const totalAmount =
     roundMoney(
@@ -510,89 +673,323 @@ async function findOrCreateDeliveryAddress(
 ): Promise<{
   id: string;
 }> {
-  const normalizedLine2 =
-    input.line2.trim() || null;
+  const normalizedLine1 =
+    input.line1.trim();
 
-  const normalizedStateRegion =
-    input.stateRegion.trim() ||
+  const normalizedLine2 =
+    input.line2.trim() ||
     null;
 
+  const normalizedCity =
+    input.city.trim();
+
+  const normalizedStateRegion =
+    input.stateRegion
+      .trim() ||
+    null;
+
+  const normalizedPostalCode =
+    input.postalCode.trim();
+
+  const normalizedCountryCode =
+    input.countryCode
+      .trim()
+      .toUpperCase();
+
   const existingAddress =
-    await prisma.address.findFirst({
-      where: {
-        userId:
-          input.userId,
+    await prisma
+      .address
+      .findFirst({
+        where: {
+          userId:
+            input.userId,
 
-        line1:
-          input.line1,
+          line1:
+            normalizedLine1,
 
-        line2:
-          normalizedLine2,
+          line2:
+            normalizedLine2,
 
-        city:
-          input.city,
+          city:
+            normalizedCity,
 
-        stateRegion:
-          normalizedStateRegion,
+          stateRegion:
+            normalizedStateRegion,
 
-        postalCode:
-          input.postalCode,
+          postalCode:
+            normalizedPostalCode,
 
-        countryCode:
-          input.countryCode,
-      },
+          countryCode:
+            normalizedCountryCode,
+        },
 
-      select: {
-        id: true,
-      },
+        select: {
+          id: true,
+        },
 
-      orderBy: {
-        createdAt:
-          "desc",
-      },
-    });
+        orderBy: {
+          createdAt:
+            "desc",
+        },
+      });
 
   if (existingAddress) {
     return existingAddress;
   }
 
-  return prisma.address.create({
-    data: {
-      userId:
-        input.userId,
+  return prisma
+    .address
+    .create({
+      data: {
+        userId:
+          input.userId,
 
-      label:
-        "Card delivery",
+        label:
+          "Card delivery",
 
-      line1:
-        input.line1,
+        line1:
+          normalizedLine1,
 
-      line2:
-        normalizedLine2,
+        line2:
+          normalizedLine2,
 
-      city:
-        input.city,
+        city:
+          normalizedCity,
 
-      stateRegion:
-        normalizedStateRegion,
+        stateRegion:
+          normalizedStateRegion,
 
-      postalCode:
-        input.postalCode,
+        postalCode:
+          normalizedPostalCode,
 
-      countryCode:
-        input.countryCode,
+        countryCode:
+          normalizedCountryCode,
 
-      isPrimary:
+        isPrimary:
+          false,
+
+        isVerified:
+          false,
+      },
+
+      select: {
+        id: true,
+      },
+    });
+}
+
+async function sendOrderNotificationsSafely(
+  input: Parameters<
+    typeof sendPhysicalCardRequestedNotifications
+  >[0],
+): Promise<EmailDeliverySummary> {
+  try {
+    console.info(
+      "[PHYSICAL_CARD_EMAIL_ATTEMPT]",
+      {
+        orderId:
+          input.order.id,
+
+        reference:
+          input.order.reference,
+
+        customerEmail:
+          input.customer.email,
+      },
+    );
+
+    const result =
+      await sendPhysicalCardRequestedNotifications(
+        input,
+      );
+
+    const successfulAdministrators =
+      result.administrators.filter(
+        (delivery) =>
+          delivery.success,
+      );
+
+    const administratorErrors =
+      result.administrators
+        .filter(
+          (delivery) =>
+            !delivery.success,
+        )
+        .map(
+          (delivery) =>
+            delivery.error ||
+            "Administrator email delivery failed.",
+        );
+
+    if (
+      result.customer.success
+    ) {
+      console.info(
+        "[PHYSICAL_CARD_CUSTOMER_EMAIL_SENT]",
+        {
+          orderId:
+            input.order.id,
+
+          customerEmail:
+            input.customer.email,
+
+          messageId:
+            result.customer.id ??
+            null,
+
+          status:
+            result.customer.status ??
+            null,
+        },
+      );
+    } else {
+      console.error(
+        "[PHYSICAL_CARD_CUSTOMER_EMAIL_FAILED]",
+        {
+          orderId:
+            input.order.id,
+
+          customerEmail:
+            input.customer.email,
+
+          error:
+            result.customer.error ??
+            "Unknown customer email delivery error.",
+
+          status:
+            result.customer.status ??
+            null,
+        },
+      );
+    }
+
+    if (
+      result.administrators.length ===
+      0
+    ) {
+      console.warn(
+        "[PHYSICAL_CARD_ADMIN_EMAIL_SKIPPED]",
+        {
+          orderId:
+            input.order.id,
+
+          reason:
+            "No administrator email address is configured.",
+        },
+      );
+    } else if (
+      successfulAdministrators.length >
+      0
+    ) {
+      console.info(
+        "[PHYSICAL_CARD_ADMIN_EMAIL_SENT]",
+        {
+          orderId:
+            input.order.id,
+
+          attempted:
+            result.administrators.length,
+
+          delivered:
+            successfulAdministrators.length,
+        },
+      );
+    }
+
+    if (
+      administratorErrors.length >
+      0
+    ) {
+      console.error(
+        "[PHYSICAL_CARD_ADMIN_EMAIL_FAILED]",
+        {
+          orderId:
+            input.order.id,
+
+          errors:
+            administratorErrors,
+        },
+      );
+    }
+
+    return {
+      attempted:
+        true,
+
+      customerSent:
+        result.customer.success,
+
+      customerMessageId:
+        result.customer.id ??
+        null,
+
+      customerError:
+        result.customer.success
+          ? null
+          : result.customer.error ??
+            "Customer email delivery failed.",
+
+      administratorRecipients:
+        result.administrators.length,
+
+      administratorSent:
+        successfulAdministrators.length,
+
+      administratorErrors,
+    };
+  } catch (error) {
+    const errorMessage =
+      error instanceof Error
+        ? error.message
+        : "Unknown physical card email error.";
+
+    console.error(
+      "[PHYSICAL_CARD_REQUEST_EMAIL_ERROR]",
+      error instanceof Error
+        ? {
+            name:
+              error.name,
+
+            message:
+              error.message,
+
+            stack:
+              process.env
+                .NODE_ENV ===
+              "development"
+                ? error.stack
+                : undefined,
+          }
+        : {
+            message:
+              errorMessage,
+          },
+    );
+
+    return {
+      attempted:
+        true,
+
+      customerSent:
         false,
 
-      isVerified:
-        false,
-    },
+      customerMessageId:
+        null,
 
-    select: {
-      id: true,
-    },
-  });
+      customerError:
+        errorMessage,
+
+      administratorRecipients:
+        0,
+
+      administratorSent:
+        0,
+
+      administratorErrors: [
+        errorMessage,
+      ],
+    };
+  }
 }
 
 function handleCardOrderError(
@@ -620,14 +1017,35 @@ function handleCardOrderError(
 
   if (
     error instanceof
+    CardServiceError
+  ) {
+    return createKycJsonResponse(
+      {
+        success:
+          false,
+
+        code:
+          error.code,
+
+        message:
+          error.message,
+      },
+      error.status,
+    );
+  }
+
+  if (
+    error instanceof
       Prisma.PrismaClientKnownRequestError
   ) {
     if (
-      error.code === "P2002"
+      error.code ===
+      "P2002"
     ) {
       return createKycJsonResponse(
         {
-          success: false,
+          success:
+            false,
 
           code:
             "CARD_ORDER_ALREADY_EXISTS",
@@ -640,11 +1058,13 @@ function handleCardOrderError(
     }
 
     if (
-      error.code === "P2003"
+      error.code ===
+      "P2003"
     ) {
       return createKycJsonResponse(
         {
-          success: false,
+          success:
+            false,
 
           code:
             "CARD_ORDER_RELATION_INVALID",
@@ -657,11 +1077,13 @@ function handleCardOrderError(
     }
 
     if (
-      error.code === "P2025"
+      error.code ===
+      "P2025"
     ) {
       return createKycJsonResponse(
         {
-          success: false,
+          success:
+            false,
 
           code:
             "CARD_ORDER_RESOURCE_NOT_FOUND",
@@ -672,17 +1094,38 @@ function handleCardOrderError(
         404,
       );
     }
+
+    if (
+      error.code ===
+      "P2023"
+    ) {
+      return createKycJsonResponse(
+        {
+          success:
+            false,
+
+          code:
+            "CARD_ORDER_IDENTIFIER_INVALID",
+
+          message:
+            "A card order identifier contains an invalid value.",
+        },
+        422,
+      );
+    }
   }
 
   if (
-    error instanceof Error &&
+    error instanceof
+      Error &&
     error.message.includes(
       "CARD_ORDER_QUOTE_SECRET",
     )
   ) {
     return createKycJsonResponse(
       {
-        success: false,
+        success:
+          false,
 
         code:
           "CARD_ORDER_CONFIGURATION_ERROR",
@@ -696,7 +1139,8 @@ function handleCardOrderError(
 
   return createKycJsonResponse(
     {
-      success: false,
+      success:
+        false,
 
       code:
         "PHYSICAL_CARD_ORDER_FAILED",
@@ -718,7 +1162,9 @@ export async function POST(
     const requestBody: unknown =
       await request
         .json()
-        .catch(() => null);
+        .catch(
+          () => null,
+        );
 
     const parsedRequest =
       confirmationSchema.safeParse(
@@ -730,7 +1176,8 @@ export async function POST(
     ) {
       return createKycJsonResponse(
         {
-          success: false,
+          success:
+            false,
 
           code:
             "INVALID_CONFIRMATION",
@@ -739,7 +1186,8 @@ export async function POST(
             "Invalid card order confirmation.",
 
           fieldErrors:
-            parsedRequest.error
+            parsedRequest
+              .error
               .flatten()
               .fieldErrors,
         },
@@ -749,17 +1197,20 @@ export async function POST(
 
     const quote =
       verifyQuoteToken(
-        parsedRequest.data
+        parsedRequest
+          .data
           .quoteToken,
       );
 
     if (
       !quote ||
-      quote.userId !== user.id
+      quote.userId !==
+        user.id
     ) {
       return createKycJsonResponse(
         {
-          success: false,
+          success:
+            false,
 
           code:
             "QUOTE_INVALID_OR_EXPIRED",
@@ -778,7 +1229,8 @@ export async function POST(
     ) {
       return createKycJsonResponse(
         {
-          success: false,
+          success:
+            false,
 
           code:
             "QUOTE_AMOUNT_MISMATCH",
@@ -793,29 +1245,65 @@ export async function POST(
     const values =
       quote.values;
 
+    const normalizedCustomerEmail =
+      user.email
+        ?.trim()
+        .toLowerCase() ??
+      "";
+
+    if (
+      !normalizedCustomerEmail
+    ) {
+      return createKycJsonResponse(
+        {
+          success:
+            false,
+
+          code:
+            "CUSTOMER_EMAIL_MISSING",
+
+          message:
+            "A verified customer email address is required before ordering a physical card.",
+        },
+        422,
+      );
+    }
+
     const account =
-      await prisma.account.findFirst({
-        where: {
-          id:
-            values.accountId,
+      await prisma
+        .account
+        .findFirst({
+          where: {
+            id:
+              values.accountId,
 
-          userId:
-            user.id,
+            userId:
+              user.id,
 
-          status:
-            "ACTIVE",
-        },
+            status:
+              "ACTIVE",
+          },
 
-        select: {
-          id: true,
-          currency: true,
-        },
-      });
+          select: {
+            id:
+              true,
+
+            currency:
+              true,
+
+            displayName:
+              true,
+
+            iban:
+              true,
+          },
+        });
 
     if (!account) {
       return createKycJsonResponse(
         {
-          success: false,
+          success:
+            false,
 
           code:
             "CARD_ACCOUNT_NOT_FOUND",
@@ -835,21 +1323,36 @@ export async function POST(
             userId:
               user.id,
 
+            card: {
+              accountId:
+                account.id,
+            },
+
             status: {
               in: [
                 "PENDING",
                 "APPROVED",
                 "IN_PRODUCTION",
+                "SHIPPED",
               ],
             },
           },
 
           select: {
-            id: true,
+            id:
+              true,
+
+            cardId:
+              true,
+
             providerReference:
               true,
-            status: true,
-            createdAt: true,
+
+            status:
+              true,
+
+            createdAt:
+              true,
           },
 
           orderBy: {
@@ -861,12 +1364,58 @@ export async function POST(
     if (
       existingPendingRequest
     ) {
+      console.info(
+        "[PHYSICAL_CARD_DUPLICATE_ORDER]",
+        {
+          orderId:
+            existingPendingRequest.id,
+
+          userId:
+            user.id,
+
+          emailSent:
+            false,
+
+          reason:
+            "An active physical card request already exists.",
+        },
+      );
+
       return createKycJsonResponse(
         {
-          success: true,
+          success:
+            true,
 
           duplicate:
             true,
+
+          emailDelivery:
+            process.env
+              .NODE_ENV ===
+            "development"
+              ? {
+                  attempted:
+                    false,
+
+                  customerSent:
+                    false,
+
+                  customerMessageId:
+                    null,
+
+                  customerError:
+                    "Email was not resent because an active physical card request already exists.",
+
+                  administratorRecipients:
+                    0,
+
+                  administratorSent:
+                    0,
+
+                  administratorErrors:
+                    [],
+                }
+              : undefined,
 
           order: {
             id:
@@ -874,6 +1423,9 @@ export async function POST(
 
             publicId:
               existingPendingRequest.id,
+
+            cardId:
+              existingPendingRequest.cardId,
 
             reference:
               existingPendingRequest
@@ -945,17 +1497,175 @@ export async function POST(
         },
       );
 
+    if (!order.card) {
+      throw new CardServiceError(
+        "PHYSICAL_CARD_NOT_CREATED",
+        "The physical card record was not created.",
+        500,
+      );
+    }
+
     const shippingMethod =
       getShippingMethod(
         values.shippingMethodId,
       );
 
+    const cardName =
+      getCardProductName(
+        values.productId,
+      );
+
+    const reference =
+      order.providerReference ??
+      order.id;
+
+    const formattedTotal =
+      formatMoney(
+        quote.totalAmount,
+        quote.currency,
+      );
+
+    const deliveryAddressText =
+      buildDeliveryAddress({
+        line1:
+          values.addressLine1,
+
+        line2:
+          values.addressLine2,
+
+        city:
+          values.city,
+
+        stateRegion:
+          values.stateOrRegion,
+
+        postalCode:
+          values.postalCode,
+
+        countryCode:
+          values.countryCode,
+      });
+
+    const applicationUrl =
+      getApplicationUrl();
+
+    const trackingUrl =
+      `${applicationUrl}/cards/order-physical/track?order=${encodeURIComponent(
+        order.id,
+      )}`;
+
+    const emailDelivery =
+      await sendOrderNotificationsSafely({
+        customer: {
+          id:
+            user.id,
+
+          firstName:
+            user.firstName
+              ?.trim() ||
+            "Customer",
+
+          lastName:
+            user.lastName
+              ?.trim() ||
+            "",
+
+          email:
+            normalizedCustomerEmail,
+        },
+
+        order: {
+          id:
+            order.id,
+
+          cardId:
+            order.card.id,
+
+          reference,
+
+          status:
+            String(
+              order.status,
+            ),
+
+          requestedAt:
+            order.createdAt,
+
+          trackingUrl,
+        },
+
+        card: {
+          name:
+            cardName,
+
+          network:
+            String(
+              network,
+            ),
+
+          cardholderName:
+            values.cardholderName,
+
+          maskedNumber:
+            maskLast4(
+              order.card.last4,
+            ),
+        },
+
+        account: {
+          id:
+            account.id,
+
+          displayName:
+            account.displayName
+              ?.trim() ||
+            "Novera Account",
+
+          iban:
+            account.iban,
+
+          currency:
+            account.currency,
+        },
+
+        delivery: {
+          address:
+            deliveryAddressText,
+
+          phone:
+            values.phone,
+
+          shippingMethodId:
+            shippingMethod.id,
+
+          shippingMethodName:
+            shippingMethod.name,
+
+          estimatedDelivery:
+            shippingMethod
+              .estimatedDelivery,
+
+          formattedTotal,
+        },
+
+        supportUrl:
+          `${applicationUrl}/support`,
+      });
+
     return createKycJsonResponse(
       {
-        success: true,
+        success:
+          true,
 
         duplicate:
           false,
+
+        emailDelivery:
+          process.env
+            .NODE_ENV ===
+          "development"
+            ? emailDelivery
+            : undefined,
 
         order: {
           id:
@@ -964,9 +1674,10 @@ export async function POST(
           publicId:
             order.id,
 
-          reference:
-            order.providerReference ??
-            order.id,
+          cardId:
+            order.card.id,
+
+          reference,
 
           status:
             order.status,
@@ -990,10 +1701,7 @@ export async function POST(
             quote.totalAmount,
 
           formattedTotalAmount:
-            formatMoney(
-              quote.totalAmount,
-              quote.currency,
-            ),
+            formattedTotal,
 
           estimatedDelivery:
             quote.estimatedDelivery,

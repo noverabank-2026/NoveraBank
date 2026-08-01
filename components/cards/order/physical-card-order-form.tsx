@@ -1,12 +1,16 @@
 "use client";
 
-import type {
-  FormEvent,
-} from "react";
 import {
   Loader2,
   ShieldCheck,
 } from "lucide-react";
+import type {
+  FormEvent,
+} from "react";
+import {
+  useCallback,
+  useRef,
+} from "react";
 
 import CardholderNameField from "@/components/cards/order/cardholder-name-field";
 import DeliveryAddressForm from "@/components/cards/order/delivery-address-form";
@@ -26,22 +30,53 @@ import {
   type PhysicalCardOrderFormValues,
 } from "@/hooks/cards/use-card-order-form";
 
-type PhysicalCardOrderFormProps = Readonly<{
-  products: PhysicalCardProduct[];
-  accounts: PhysicalCardAccountOption[];
-  shippingMethods: ShippingMethodOption[];
+type PhysicalCardOrderFormProps =
+  Readonly<{
+    products: PhysicalCardProduct[];
+    accounts: PhysicalCardAccountOption[];
+    shippingMethods: ShippingMethodOption[];
 
-  initialValues?: Partial<
-    PhysicalCardOrderFormValues
-  >;
+    initialValues?: Partial<
+      PhysicalCardOrderFormValues
+    >;
 
-  submitting?: boolean;
-  serverError?: string | null;
+    submitting?: boolean;
+    serverError?: string | null;
 
-  onSubmit: (
-    values: PhysicalCardOrderFormValues,
-  ) => Promise<void> | void;
-}>;
+    onSubmit: (
+      values: PhysicalCardOrderFormValues,
+    ) => Promise<void> | void;
+  }>;
+
+type FieldErrorProps =
+  Readonly<{
+    id: string;
+    message?: string | null;
+    visible: boolean;
+  }>;
+
+function FieldError({
+  id,
+  message,
+  visible,
+}: FieldErrorProps) {
+  return (
+    <div
+      id={id}
+      aria-live="polite"
+      aria-atomic="true"
+      className={
+        visible && message
+          ? "block"
+          : "hidden"
+      }
+    >
+      <p className="text-xs font-medium text-rose-600">
+        {message ?? ""}
+      </p>
+    </div>
+  );
+}
 
 export default function PhysicalCardOrderForm({
   products,
@@ -49,7 +84,7 @@ export default function PhysicalCardOrderForm({
   shippingMethods,
   initialValues,
   submitting = false,
-  serverError,
+  serverError = null,
   onSubmit,
 }: PhysicalCardOrderFormProps) {
   const {
@@ -64,68 +99,148 @@ export default function PhysicalCardOrderForm({
     initialValues,
   });
 
-  async function handleSubmit(
-    event: FormEvent<HTMLFormElement>,
-  ): Promise<void> {
-    event.preventDefault();
+  const submitInProgressRef =
+    useRef(false);
 
-    if (!isValid) {
-      markAllTouched();
-      return;
-    }
+  const handleSubmit =
+    useCallback(
+      async (
+        event: FormEvent<HTMLFormElement>,
+      ): Promise<void> => {
+        event.preventDefault();
 
-    await onSubmit(values);
-  }
+        if (
+          submitting ||
+          submitInProgressRef.current
+        ) {
+          return;
+        }
+
+        if (!isValid) {
+          markAllTouched();
+          return;
+        }
+
+        submitInProgressRef.current =
+          true;
+
+        try {
+          await onSubmit({
+            ...values,
+          });
+        } finally {
+          submitInProgressRef.current =
+            false;
+        }
+      },
+      [
+        isValid,
+        markAllTouched,
+        onSubmit,
+        submitting,
+        values,
+      ],
+    );
+
+  const productErrorVisible =
+    Boolean(
+      touched.productId &&
+        errors.productId,
+    );
+
+  const accountErrorVisible =
+    Boolean(
+      touched.accountId &&
+        errors.accountId,
+    );
+
+  const shippingErrorVisible =
+    Boolean(
+      touched.shippingMethodId &&
+        errors.shippingMethodId,
+    );
+
+  const termsErrorVisible =
+    Boolean(
+      touched.termsAccepted &&
+        errors.termsAccepted,
+    );
+
+  const serverErrorVisible =
+    Boolean(
+      serverError?.trim(),
+    );
 
   return (
     <form
-      onSubmit={handleSubmit}
+      onSubmit={(event) => {
+        void handleSubmit(event);
+      }}
       className="space-y-5"
       noValidate
+      aria-busy={submitting}
+      translate="no"
+      data-no-translation="true"
     >
-      <PhysicalCardTypeSelector
-        products={products}
-        selectedProductId={
-          values.productId
-        }
-        disabled={submitting}
-        onSelect={(productId) =>
-          updateField(
-            "productId",
-            productId,
-          )
-        }
-      />
+      <div className="space-y-2">
+        <PhysicalCardTypeSelector
+          products={products}
+          selectedProductId={
+            values.productId
+          }
+          disabled={submitting}
+          onSelect={(productId) => {
+            updateField(
+              "productId",
+              productId,
+            );
+          }}
+        />
 
-      {touched.productId &&
-      errors.productId ? (
-        <p className="text-xs font-medium text-rose-600">
-          {errors.productId}
-        </p>
-      ) : null}
+        <FieldError
+          id="physical-card-product-error"
+          message={errors.productId}
+          visible={
+            productErrorVisible
+          }
+        />
+      </div>
 
-      <PhysicalCardAccountSelector
-        accounts={accounts}
-        selectedAccountId={
-          values.accountId
-        }
-        disabled={submitting}
-        onSelect={(accountId) =>
-          updateField(
-            "accountId",
-            accountId,
-          )
-        }
-      />
+      <div className="space-y-2">
+        <PhysicalCardAccountSelector
+          accounts={accounts}
+          selectedAccountId={
+            values.accountId
+          }
+          disabled={submitting}
+          onSelect={(accountId) => {
+            updateField(
+              "accountId",
+              accountId,
+            );
+          }}
+        />
 
-      {touched.accountId &&
-      errors.accountId ? (
-        <p className="text-xs font-medium text-rose-600">
-          {errors.accountId}
-        </p>
-      ) : null}
+        <FieldError
+          id="physical-card-account-error"
+          message={errors.accountId}
+          visible={
+            accountErrorVisible
+          }
+        />
+      </div>
 
-      <section className="rounded-3xl border border-slate-200 bg-white p-5 shadow-sm">
+      <section
+        aria-labelledby="cardholder-name-section-title"
+        className="rounded-3xl border border-slate-200 bg-white p-5 shadow-sm"
+      >
+        <h2
+          id="cardholder-name-section-title"
+          className="sr-only"
+        >
+          Cardholder name
+        </h2>
+
         <CardholderNameField
           value={
             values.cardholderName
@@ -136,17 +251,17 @@ export default function PhysicalCardOrderForm({
               : null
           }
           disabled={submitting}
-          onChange={(value) =>
+          onChange={(value) => {
             updateField(
               "cardholderName",
               value,
-            )
-          }
-          onBlur={() =>
+            );
+          }}
+          onBlur={() => {
             markTouched(
               "cardholderName",
-            )
-          }
+            );
+          }}
         />
       </section>
 
@@ -154,16 +269,24 @@ export default function PhysicalCardOrderForm({
         values={{
           addressLine1:
             values.addressLine1,
+
           addressLine2:
             values.addressLine2,
-          city: values.city,
+
+          city:
+            values.city,
+
           stateOrRegion:
             values.stateOrRegion,
+
           postalCode:
             values.postalCode,
+
           countryCode:
             values.countryCode,
-          phone: values.phone,
+
+          phone:
+            values.phone,
         }}
         errors={{
           addressLine1:
@@ -202,81 +325,129 @@ export default function PhysicalCardOrderForm({
               : undefined,
         }}
         disabled={submitting}
-        onBlur={markTouched}
-        onChange={(key, value) =>
+        onBlur={(key) => {
+          markTouched(key);
+        }}
+        onChange={(
+          key,
+          value,
+        ) => {
           updateField(
             key,
             value,
-          )
-        }
+          );
+        }}
       />
 
-      <ShippingMethodSelector
-        methods={shippingMethods}
-        selectedMethodId={
-          values.shippingMethodId
-        }
-        disabled={submitting}
-        onSelect={(
-          shippingMethodId,
-        ) =>
-          updateField(
-            "shippingMethodId",
-            shippingMethodId,
-          )
-        }
-      />
-
-      {touched.shippingMethodId &&
-      errors.shippingMethodId ? (
-        <p className="text-xs font-medium text-rose-600">
-          {errors.shippingMethodId}
-        </p>
-      ) : null}
-
-      <label className="flex cursor-pointer items-start gap-3 rounded-2xl border border-slate-200 bg-white p-4 transition hover:border-violet-200">
-        <input
-          type="checkbox"
-          checked={
-            values.termsAccepted
+      <div className="space-y-2">
+        <ShippingMethodSelector
+          methods={
+            shippingMethods
+          }
+          selectedMethodId={
+            values.shippingMethodId
           }
           disabled={submitting}
-          onBlur={() =>
-            markTouched(
-              "termsAccepted",
-            )
-          }
-          onChange={(event) =>
+          onSelect={(
+            shippingMethodId,
+          ) => {
             updateField(
-              "termsAccepted",
-              event.target.checked,
-            )
-          }
-          className="mt-1 size-4 rounded border-slate-300 text-violet-600 focus:ring-violet-500"
+              "shippingMethodId",
+              shippingMethodId,
+            );
+          }}
         />
 
-        <span className="text-sm leading-6 text-slate-600">
-          I confirm that the delivery
-          information is correct and I
-          accept the physical card terms.
-        </span>
-      </label>
+        <FieldError
+          id="physical-card-shipping-error"
+          message={
+            errors.shippingMethodId
+          }
+          visible={
+            shippingErrorVisible
+          }
+        />
+      </div>
 
-      {touched.termsAccepted &&
-      errors.termsAccepted ? (
-        <p className="text-xs font-medium text-rose-600">
-          {errors.termsAccepted}
-        </p>
-      ) : null}
+      <div className="space-y-2">
+        <label
+          htmlFor="physical-card-terms"
+          className={[
+            "flex items-start gap-3 rounded-2xl border bg-white p-4 transition",
+            submitting
+              ? "cursor-not-allowed opacity-70"
+              : "cursor-pointer hover:border-violet-200",
+            termsErrorVisible
+              ? "border-rose-300"
+              : "border-slate-200",
+          ].join(" ")}
+        >
+          <input
+            id="physical-card-terms"
+            name="termsAccepted"
+            type="checkbox"
+            checked={
+              values.termsAccepted
+            }
+            disabled={submitting}
+            aria-invalid={
+              termsErrorVisible
+            }
+            aria-describedby={
+              termsErrorVisible
+                ? "physical-card-terms-error"
+                : undefined
+            }
+            onBlur={() => {
+              markTouched(
+                "termsAccepted",
+              );
+            }}
+            onChange={(event) => {
+              updateField(
+                "termsAccepted",
+                event.currentTarget
+                  .checked,
+              );
+            }}
+            className="mt-1 size-4 shrink-0 rounded border-slate-300 text-violet-600 focus:ring-violet-500 disabled:cursor-not-allowed"
+          />
 
-      {serverError ? (
+          <span className="text-sm leading-6 text-slate-600">
+            I confirm that the delivery
+            information is correct and I
+            accept the physical card
+            terms.
+          </span>
+        </label>
+
+        <FieldError
+          id="physical-card-terms-error"
+          message={
+            errors.termsAccepted
+          }
+          visible={
+            termsErrorVisible
+          }
+        />
+      </div>
+
+      <div
+        aria-live="assertive"
+        aria-atomic="true"
+        className={
+          serverErrorVisible
+            ? "block"
+            : "hidden"
+        }
+      >
         <div
           role="alert"
-          className="rounded-2xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm font-medium text-rose-700"
+          className="rounded-2xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm font-medium leading-6 text-rose-700"
         >
-          {serverError}
+          {serverError ?? ""}
         </div>
-      ) : null}
+      </div>
 
       <div className="flex gap-3 rounded-2xl bg-emerald-50 p-4 text-emerald-800">
         <ShieldCheck
@@ -295,16 +466,31 @@ export default function PhysicalCardOrderForm({
       <button
         type="submit"
         disabled={submitting}
-        className="inline-flex min-h-14 w-full items-center justify-center gap-2 rounded-2xl bg-gradient-to-r from-blue-600 to-violet-600 px-5 text-base font-bold text-white shadow-lg transition hover:brightness-105 disabled:cursor-not-allowed disabled:opacity-50"
+        aria-disabled={submitting}
+        aria-busy={submitting}
+        className="inline-flex min-h-14 w-full items-center justify-center rounded-2xl bg-gradient-to-r from-blue-600 to-violet-600 px-5 text-base font-bold text-white shadow-lg transition hover:brightness-105 focus:outline-none focus-visible:ring-2 focus-visible:ring-violet-500 focus-visible:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-60"
       >
-        {submitting ? (
-          <Loader2
-            className="size-5 animate-spin"
+        <span className="relative flex items-center justify-center gap-2">
+          <span
             aria-hidden="true"
-          />
-        ) : null}
+            className="flex size-5 shrink-0 items-center justify-center"
+          >
+            <Loader2
+              className={[
+                "size-5",
+                submitting
+                  ? "visible animate-spin"
+                  : "invisible",
+              ].join(" ")}
+            />
+          </span>
 
-        Review order
+          <span>
+            {submitting
+              ? "Preparing review..."
+              : "Review order"}
+          </span>
+        </span>
       </button>
     </form>
   );

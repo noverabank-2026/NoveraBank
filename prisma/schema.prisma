@@ -73,6 +73,16 @@ model User {
   userLimits                UserLimit[]
   webhookEndpoints          WebhookEndpoint[]
 
+  withdrawals           Withdrawal[]
+  wallets               Wallet[]
+  withdrawalLimits      WithdrawalLimit[]
+  deposits              Deposit[]
+  fraudEvents           FraudEvent[]           @relation("FraudEventUser")
+  complianceAssessments ComplianceAssessment[] @relation("ComplianceAssessmentUser")
+  emailTracking         EmailTracking[]
+  providerCredentials   ProviderCredential[]   @relation("ProviderCredentialUpdater")
+  adminMetricSnapshots  AdminMetricSnapshot[]  @relation("AdminMetricSnapshotCreator")
+
   @@index([status])
   @@index([role])
   @@index([countryCode])
@@ -476,6 +486,13 @@ model Account {
   outgoingTransfers    Transfer[]               @relation("TransferFromAccount")
   incomingTransfers    Transfer[]               @relation("TransferToAccount")
 
+  withdrawals           Withdrawal[]
+  withdrawalLimits      WithdrawalLimit[]
+  wallets               Wallet[]
+  deposits              Deposit[]
+  fraudEvents           FraudEvent[]
+  complianceAssessments ComplianceAssessment[]
+
   @@index([userId, status])
   @@index([currency])
   @@index([iban])
@@ -638,6 +655,13 @@ model Transaction {
   fees                 TransactionFee[]
   transfer             Transfer?
   webhooks             WebhookEvent[]
+
+  walletTransactions    WalletTransaction[]
+  walletTopUps          WalletTopUp[]
+  walletTransfers       WalletTransfer[]
+  deposits              Deposit[]
+  fraudEvents           FraudEvent[]
+  complianceAssessments ComplianceAssessment[]
 
   @@index([fromAccountId, createdAt])
   @@index([toAccountId, createdAt])
@@ -830,6 +854,23 @@ model PhysicalCardRequest {
   card              Card?             @relation(fields: [cardId], references: [id])
   deliveryAddress   Address           @relation(fields: [deliveryAddressId], references: [id])
   user              User              @relation(fields: [userId], references: [id])
+
+  manufacturer          String?                @db.VarChar(160)
+  productionCenter      String?                @db.VarChar(160)
+  productionStartedAt   DateTime?
+  productionCompletedAt DateTime?
+  qualityCheckStatus    CardQualityCheckStatus @default(PENDING)
+  qualityCheckedAt      DateTime?
+  qualityCheckNotes     String?
+  shippingLabel         String?                @db.VarChar(512)
+  trackingUrl           String?                @db.VarChar(512)
+  estimatedDeliveryAt   DateTime?
+  deliveryAttempts      Int                    @default(0)
+  receiverName          String?                @db.VarChar(160)
+  receiverSignature     String?                @db.VarChar(512)
+  proofOfDelivery       String?                @db.VarChar(512)
+  trackingEvents        CardTrackingEvent[]
+  emailTracking         EmailTracking[]
 
   @@index([userId, status])
   @@index([deliveryStatus])
@@ -1133,6 +1174,8 @@ model Notification {
   updatedAt         DateTime            @updatedAt
   user              User                @relation(fields: [userId], references: [id], onDelete: Cascade)
 
+  deliveries NotificationDelivery[]
+
   @@index([userId, readAt, createdAt])
   @@index([status, scheduledAt])
   @@index([type, createdAt])
@@ -1208,6 +1251,10 @@ model AuditLog {
   metadata   Json?
   createdAt  DateTime       @default(now())
   actor      User?          @relation(fields: [actorId], references: [id])
+
+  deviceId    String? @db.VarChar(160)
+  browser     String? @db.VarChar(120)
+  countryCode String? @db.Char(2)
 
   @@index([actorId, createdAt])
   @@index([entityType, entityId])
@@ -1313,6 +1360,794 @@ model IdempotencyRecord {
 
   @@index([scope, key])
   @@index([expiresAt])
+}
+
+model WithdrawalProvider {
+  id                String                @id @default(cuid())
+  publicId          String                @unique @default(uuid()) @db.Uuid
+  code              String                @unique @db.VarChar(80)
+  name              String                @db.VarChar(160)
+  environment       ProviderEnvironment   @default(SANDBOX)
+  status            ProviderStatus        @default(INACTIVE)
+  countries         String[]
+  currencies        String[]
+  priority          Int                   @default(100)
+  healthStatus      ProviderHealthStatus  @default(UNKNOWN)
+  lastHealthCheckAt DateTime?
+  healthMessage     String?
+  configuration     Json?
+  createdAt         DateTime              @default(now())
+  updatedAt         DateTime              @updatedAt
+  credentials       ProviderCredential[]  @relation("WithdrawalProviderCredentials")
+  methods           WithdrawalMethod[]
+  withdrawals       Withdrawal[]
+  healthChecks      ProviderHealthCheck[] @relation("WithdrawalProviderHealthChecks")
+
+  @@index([status, priority])
+  @@index([healthStatus])
+}
+
+model WithdrawalMethod {
+  id                          String               @id @default(cuid())
+  publicId                    String               @unique @default(uuid()) @db.Uuid
+  providerId                  String?
+  code                        String               @unique @db.VarChar(80)
+  name                        String               @db.VarChar(160)
+  provider                    String               @db.VarChar(120)
+  type                        WithdrawalMethodType
+  country                     String?              @db.Char(2)
+  currency                    String?              @db.Char(3)
+  enabled                     Boolean              @default(true)
+  processingTimeMinutes       Int?
+  processingTimeDescription   String?              @db.VarChar(120)
+  minimumAmount               Decimal              @default(0) @db.Decimal(30, 8)
+  maximumAmount               Decimal?             @db.Decimal(30, 8)
+  fixedFee                    Decimal              @default(0) @db.Decimal(30, 8)
+  percentageFee               Decimal              @default(0) @db.Decimal(12, 8)
+  supportsInstantWithdrawal   Boolean              @default(false)
+  supportsRecurringWithdrawal Boolean              @default(false)
+  priority                    Int                  @default(100)
+  metadata                    Json?
+  createdAt                   DateTime             @default(now())
+  updatedAt                   DateTime             @updatedAt
+  providerConfig              WithdrawalProvider?  @relation(fields: [providerId], references: [id], onDelete: SetNull)
+  withdrawals                 Withdrawal[]
+  quotes                      WithdrawalQuote[]
+
+  @@unique([provider, type, country, currency])
+  @@index([enabled, priority])
+  @@index([country, currency])
+  @@index([providerId])
+}
+
+model Withdrawal {
+  id                    String                     @id @default(cuid())
+  publicId              String                     @unique @default(uuid()) @db.Uuid
+  reference             String                     @unique @db.VarChar(64)
+  userId                String
+  accountId             String
+  methodId              String
+  providerId            String?
+  amount                Decimal                    @db.Decimal(30, 8)
+  currency              String                     @db.Char(3)
+  fee                   Decimal                    @default(0) @db.Decimal(30, 8)
+  exchangeRate          Decimal?                   @db.Decimal(30, 12)
+  processingTime        Int?
+  status                WithdrawalStatus           @default(DRAFT)
+  riskScore             Int?
+  complianceStatus      WithdrawalComplianceStatus @default(PENDING)
+  failureReason         String?
+  destinationDetails    Json?
+  idempotencyKey        String?                    @unique @db.VarChar(160)
+  providerReference     String?                    @unique @db.VarChar(160)
+  createdAt             DateTime                   @default(now())
+  updatedAt             DateTime                   @updatedAt
+  completedAt           DateTime?
+  cancelledAt           DateTime?
+  failedAt              DateTime?
+  user                  User                       @relation(fields: [userId], references: [id], onDelete: Restrict)
+  account               Account                    @relation(fields: [accountId], references: [id], onDelete: Restrict)
+  method                WithdrawalMethod           @relation(fields: [methodId], references: [id], onDelete: Restrict)
+  provider              WithdrawalProvider?        @relation(fields: [providerId], references: [id], onDelete: SetNull)
+  quotes                WithdrawalQuote[]
+  history               WithdrawalHistoryEvent[]
+  walletWithdrawal      WalletWithdrawal?
+  fraudEvents           FraudEvent[]
+  complianceAssessments ComplianceAssessment[]
+
+  @@index([userId, createdAt])
+  @@index([accountId, createdAt])
+  @@index([status, createdAt])
+  @@index([methodId, status])
+  @@index([providerId, createdAt])
+  @@index([complianceStatus, createdAt])
+}
+
+model WithdrawalQuote {
+  id               String           @id @default(cuid())
+  publicId         String           @unique @default(uuid()) @db.Uuid
+  withdrawalId     String?
+  methodId         String
+  amount           Decimal          @db.Decimal(30, 8)
+  currency         String           @db.Char(3)
+  fee              Decimal          @default(0) @db.Decimal(30, 8)
+  taxes            Decimal          @default(0) @db.Decimal(30, 8)
+  exchangeRate     Decimal?         @db.Decimal(30, 12)
+  totalDeduction   Decimal          @db.Decimal(30, 8)
+  customerReceives Decimal          @db.Decimal(30, 8)
+  receiveCurrency  String           @db.Char(3)
+  quoteToken       String           @unique @db.VarChar(255)
+  expiresAt        DateTime
+  usedAt           DateTime?
+  createdAt        DateTime         @default(now())
+  withdrawal       Withdrawal?      @relation(fields: [withdrawalId], references: [id], onDelete: SetNull)
+  method           WithdrawalMethod @relation(fields: [methodId], references: [id], onDelete: Restrict)
+
+  @@index([withdrawalId])
+  @@index([methodId, createdAt])
+  @@index([expiresAt, usedAt])
+}
+
+model WithdrawalHistoryEvent {
+  id                    String           @id @default(cuid())
+  withdrawalId          String
+  status                WithdrawalStatus
+  processor             String?          @db.VarChar(120)
+  confirmationReference String?          @db.VarChar(160)
+  title                 String           @db.VarChar(160)
+  description           String?
+  adminNotes            String?
+  complianceNotes       String?
+  metadata              Json?
+  createdAt             DateTime         @default(now())
+  withdrawal            Withdrawal       @relation(fields: [withdrawalId], references: [id], onDelete: Cascade)
+
+  @@index([withdrawalId, createdAt])
+  @@index([status, createdAt])
+  @@index([confirmationReference])
+}
+
+model WithdrawalLimit {
+  id          String      @id @default(cuid())
+  userId      String?
+  accountId   String?
+  countryCode String?     @db.Char(2)
+  riskLevel   RiskLevel?
+  period      LimitPeriod
+  amount      Decimal     @db.Decimal(30, 8)
+  currency    String      @db.Char(3)
+  isActive    Boolean     @default(true)
+  validFrom   DateTime    @default(now())
+  validUntil  DateTime?
+  createdAt   DateTime    @default(now())
+  updatedAt   DateTime    @updatedAt
+  user        User?       @relation(fields: [userId], references: [id], onDelete: Cascade)
+  account     Account?    @relation(fields: [accountId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, accountId, countryCode, riskLevel, period, currency])
+  @@index([userId, isActive])
+  @@index([accountId, isActive])
+  @@index([countryCode, riskLevel, period])
+  @@index([validFrom, validUntil])
+}
+
+model Wallet {
+  id                String               @id @default(cuid())
+  publicId          String               @unique @default(uuid()) @db.Uuid
+  userId            String
+  accountId         String?
+  currency          String               @db.Char(3)
+  status            WalletStatus         @default(ACTIVE)
+  availableBalance  Decimal              @default(0) @db.Decimal(30, 8)
+  currentBalance    Decimal              @default(0) @db.Decimal(30, 8)
+  reservedBalance   Decimal              @default(0) @db.Decimal(30, 8)
+  createdAt         DateTime             @default(now())
+  updatedAt         DateTime             @updatedAt
+  user              User                 @relation(fields: [userId], references: [id], onDelete: Cascade)
+  account           Account?             @relation(fields: [accountId], references: [id], onDelete: SetNull)
+  transactions      WalletTransaction[]
+  topUps            WalletTopUp[]
+  withdrawals       WalletWithdrawal[]
+  outgoingTransfers WalletTransfer[]     @relation("WalletTransferFrom")
+  incomingTransfers WalletTransfer[]     @relation("WalletTransferTo")
+  history           WalletHistoryEvent[]
+  limits            WalletLimit[]
+
+  @@unique([userId, currency])
+  @@unique([accountId])
+  @@index([userId, status])
+  @@index([currency, status])
+}
+
+model WalletTransaction {
+  id            String                @id @default(cuid())
+  publicId      String                @unique @default(uuid()) @db.Uuid
+  walletId      String
+  transactionId String?
+  reference     String                @unique @db.VarChar(64)
+  type          WalletTransactionType
+  direction     TransactionDirection
+  status        TransactionStatus     @default(CREATED)
+  amount        Decimal               @db.Decimal(30, 8)
+  currency      String                @db.Char(3)
+  balanceBefore Decimal               @db.Decimal(30, 8)
+  balanceAfter  Decimal               @db.Decimal(30, 8)
+  description   String?               @db.VarChar(255)
+  metadata      Json?
+  createdAt     DateTime              @default(now())
+  updatedAt     DateTime              @updatedAt
+  wallet        Wallet                @relation(fields: [walletId], references: [id], onDelete: Restrict)
+  transaction   Transaction?          @relation(fields: [transactionId], references: [id], onDelete: SetNull)
+
+  @@index([walletId, createdAt])
+  @@index([transactionId])
+  @@index([status, createdAt])
+  @@index([type, createdAt])
+}
+
+model WalletTopUp {
+  id                String            @id @default(cuid())
+  publicId          String            @unique @default(uuid()) @db.Uuid
+  walletId          String
+  transactionId     String?
+  paymentMethodId   String?
+  reference         String            @unique @db.VarChar(64)
+  amount            Decimal           @db.Decimal(30, 8)
+  currency          String            @db.Char(3)
+  fee               Decimal           @default(0) @db.Decimal(30, 8)
+  status            TransactionStatus @default(CREATED)
+  provider          String?           @db.VarChar(120)
+  providerReference String?           @unique @db.VarChar(160)
+  completedAt       DateTime?
+  failedAt          DateTime?
+  failureReason     String?
+  createdAt         DateTime          @default(now())
+  updatedAt         DateTime          @updatedAt
+  wallet            Wallet            @relation(fields: [walletId], references: [id], onDelete: Restrict)
+  transaction       Transaction?      @relation(fields: [transactionId], references: [id], onDelete: SetNull)
+  paymentMethod     PaymentMethod?    @relation(fields: [paymentMethodId], references: [id], onDelete: SetNull)
+
+  @@index([walletId, createdAt])
+  @@index([status, createdAt])
+  @@index([paymentMethodId])
+}
+
+model WalletWithdrawal {
+  id            String            @id @default(cuid())
+  publicId      String            @unique @default(uuid()) @db.Uuid
+  walletId      String
+  withdrawalId  String?           @unique
+  reference     String            @unique @db.VarChar(64)
+  amount        Decimal           @db.Decimal(30, 8)
+  currency      String            @db.Char(3)
+  fee           Decimal           @default(0) @db.Decimal(30, 8)
+  status        TransactionStatus @default(CREATED)
+  completedAt   DateTime?
+  failedAt      DateTime?
+  failureReason String?
+  createdAt     DateTime          @default(now())
+  updatedAt     DateTime          @updatedAt
+  wallet        Wallet            @relation(fields: [walletId], references: [id], onDelete: Restrict)
+  withdrawal    Withdrawal?       @relation(fields: [withdrawalId], references: [id], onDelete: SetNull)
+
+  @@index([walletId, createdAt])
+  @@index([status, createdAt])
+}
+
+model WalletTransfer {
+  id            String            @id @default(cuid())
+  publicId      String            @unique @default(uuid()) @db.Uuid
+  transactionId String?
+  fromWalletId  String
+  toWalletId    String
+  reference     String            @unique @db.VarChar(64)
+  amount        Decimal           @db.Decimal(30, 8)
+  currency      String            @db.Char(3)
+  fee           Decimal           @default(0) @db.Decimal(30, 8)
+  status        TransactionStatus @default(CREATED)
+  completedAt   DateTime?
+  failedAt      DateTime?
+  failureReason String?
+  createdAt     DateTime          @default(now())
+  updatedAt     DateTime          @updatedAt
+  transaction   Transaction?      @relation(fields: [transactionId], references: [id], onDelete: SetNull)
+  fromWallet    Wallet            @relation("WalletTransferFrom", fields: [fromWalletId], references: [id], onDelete: Restrict)
+  toWallet      Wallet            @relation("WalletTransferTo", fields: [toWalletId], references: [id], onDelete: Restrict)
+
+  @@index([fromWalletId, createdAt])
+  @@index([toWalletId, createdAt])
+  @@index([status, createdAt])
+}
+
+model WalletHistoryEvent {
+  id          String             @id @default(cuid())
+  walletId    String
+  eventType   String             @db.VarChar(80)
+  status      TransactionStatus?
+  reference   String?            @db.VarChar(160)
+  description String?
+  metadata    Json?
+  createdAt   DateTime           @default(now())
+  wallet      Wallet             @relation(fields: [walletId], references: [id], onDelete: Cascade)
+
+  @@index([walletId, createdAt])
+  @@index([eventType, createdAt])
+}
+
+model WalletLimit {
+  id        String      @id @default(cuid())
+  walletId  String
+  limitType String      @db.VarChar(80)
+  period    LimitPeriod
+  amount    Decimal     @db.Decimal(30, 8)
+  currency  String      @db.Char(3)
+  isActive  Boolean     @default(true)
+  createdAt DateTime    @default(now())
+  updatedAt DateTime    @updatedAt
+  wallet    Wallet      @relation(fields: [walletId], references: [id], onDelete: Cascade)
+
+  @@unique([walletId, limitType, period, currency])
+  @@index([walletId, isActive])
+}
+
+model PaymentProvider {
+  id                String                @id @default(cuid())
+  publicId          String                @unique @default(uuid()) @db.Uuid
+  code              String                @unique @db.VarChar(80)
+  name              String                @db.VarChar(160)
+  environment       ProviderEnvironment   @default(SANDBOX)
+  status            ProviderStatus        @default(INACTIVE)
+  countries         String[]
+  currencies        String[]
+  priority          Int                   @default(100)
+  healthStatus      ProviderHealthStatus  @default(UNKNOWN)
+  lastHealthCheckAt DateTime?
+  configuration     Json?
+  createdAt         DateTime              @default(now())
+  updatedAt         DateTime              @updatedAt
+  methods           PaymentMethod[]
+  credentials       ProviderCredential[]  @relation("PaymentProviderCredentials")
+  healthChecks      ProviderHealthCheck[] @relation("PaymentProviderHealthChecks")
+
+  @@index([status, priority])
+  @@index([healthStatus])
+}
+
+model PaymentMethod {
+  id                        String              @id @default(cuid())
+  publicId                  String              @unique @default(uuid()) @db.Uuid
+  providerId                String?
+  code                      String              @unique @db.VarChar(80)
+  type                      PaymentMethodType
+  logo                      String?             @db.VarChar(512)
+  displayName               String              @db.VarChar(160)
+  provider                  String              @db.VarChar(120)
+  countries                 String[]
+  currencies                String[]
+  fixedFee                  Decimal             @default(0) @db.Decimal(30, 8)
+  percentageFee             Decimal             @default(0) @db.Decimal(12, 8)
+  minimumAmount             Decimal?            @db.Decimal(30, 8)
+  maximumAmount             Decimal?            @db.Decimal(30, 8)
+  processingTimeMinutes     Int?
+  processingTimeDescription String?             @db.VarChar(120)
+  status                    PaymentMethodStatus @default(INACTIVE)
+  priority                  Int                 @default(100)
+  metadata                  Json?
+  createdAt                 DateTime            @default(now())
+  updatedAt                 DateTime            @updatedAt
+  providerConfig            PaymentProvider?    @relation(fields: [providerId], references: [id], onDelete: SetNull)
+  walletTopUps              WalletTopUp[]
+  deposits                  Deposit[]
+
+  @@index([status, priority])
+  @@index([type, status])
+  @@index([providerId])
+}
+
+model DepositProvider {
+  id                String                @id @default(cuid())
+  publicId          String                @unique @default(uuid()) @db.Uuid
+  code              String                @unique @db.VarChar(80)
+  name              String                @db.VarChar(160)
+  environment       ProviderEnvironment   @default(SANDBOX)
+  status            ProviderStatus        @default(INACTIVE)
+  countries         String[]
+  currencies        String[]
+  fixedFee          Decimal               @default(0) @db.Decimal(30, 8)
+  percentageFee     Decimal               @default(0) @db.Decimal(12, 8)
+  priority          Int                   @default(100)
+  healthStatus      ProviderHealthStatus  @default(UNKNOWN)
+  lastHealthCheckAt DateTime?
+  configuration     Json?
+  createdAt         DateTime              @default(now())
+  updatedAt         DateTime              @updatedAt
+  credentials       ProviderCredential[]  @relation("DepositProviderCredentials")
+  deposits          Deposit[]
+  healthChecks      ProviderHealthCheck[] @relation("DepositProviderHealthChecks")
+
+  @@index([status, priority])
+  @@index([healthStatus])
+}
+
+model ProviderCredential {
+  id                   String              @id @default(cuid())
+  paymentProviderId    String?
+  withdrawalProviderId String?
+  depositProviderId    String?
+  updatedById          String?
+  keyName              String              @db.VarChar(120)
+  encryptedValue       String
+  keyVersion           Int                 @default(1)
+  environment          ProviderEnvironment
+  lastRotatedAt        DateTime?
+  expiresAt            DateTime?
+  isActive             Boolean             @default(true)
+  createdAt            DateTime            @default(now())
+  updatedAt            DateTime            @updatedAt
+  paymentProvider      PaymentProvider?    @relation("PaymentProviderCredentials", fields: [paymentProviderId], references: [id], onDelete: Cascade)
+  withdrawalProvider   WithdrawalProvider? @relation("WithdrawalProviderCredentials", fields: [withdrawalProviderId], references: [id], onDelete: Cascade)
+  depositProvider      DepositProvider?    @relation("DepositProviderCredentials", fields: [depositProviderId], references: [id], onDelete: Cascade)
+  updatedBy            User?               @relation("ProviderCredentialUpdater", fields: [updatedById], references: [id], onDelete: SetNull)
+
+  @@unique([paymentProviderId, withdrawalProviderId, depositProviderId, keyName, environment])
+  @@index([paymentProviderId, isActive])
+  @@index([withdrawalProviderId, isActive])
+  @@index([depositProviderId, isActive])
+  @@index([expiresAt])
+}
+
+model ProviderHealthCheck {
+  id                   String               @id @default(cuid())
+  paymentProviderId    String?
+  withdrawalProviderId String?
+  depositProviderId    String?
+  status               ProviderHealthStatus
+  responseTimeMs       Int?
+  statusCode           Int?
+  message              String?
+  checkedAt            DateTime             @default(now())
+  paymentProvider      PaymentProvider?     @relation("PaymentProviderHealthChecks", fields: [paymentProviderId], references: [id], onDelete: Cascade)
+  withdrawalProvider   WithdrawalProvider?  @relation("WithdrawalProviderHealthChecks", fields: [withdrawalProviderId], references: [id], onDelete: Cascade)
+  depositProvider      DepositProvider?     @relation("DepositProviderHealthChecks", fields: [depositProviderId], references: [id], onDelete: Cascade)
+
+  @@index([paymentProviderId, checkedAt])
+  @@index([withdrawalProviderId, checkedAt])
+  @@index([depositProviderId, checkedAt])
+  @@index([status, checkedAt])
+}
+
+model Deposit {
+  id                String            @id @default(cuid())
+  publicId          String            @unique @default(uuid()) @db.Uuid
+  reference         String            @unique @db.VarChar(64)
+  userId            String
+  accountId         String
+  transactionId     String?
+  providerId        String?
+  paymentMethodId   String?
+  amount            Decimal           @db.Decimal(30, 8)
+  currency          String            @db.Char(3)
+  fee               Decimal           @default(0) @db.Decimal(30, 8)
+  status            TransactionStatus @default(CREATED)
+  providerReference String?           @unique @db.VarChar(160)
+  failureReason     String?
+  completedAt       DateTime?
+  failedAt          DateTime?
+  metadata          Json?
+  createdAt         DateTime          @default(now())
+  updatedAt         DateTime          @updatedAt
+  user              User              @relation(fields: [userId], references: [id], onDelete: Restrict)
+  account           Account           @relation(fields: [accountId], references: [id], onDelete: Restrict)
+  transaction       Transaction?      @relation(fields: [transactionId], references: [id], onDelete: SetNull)
+  provider          DepositProvider?  @relation(fields: [providerId], references: [id], onDelete: SetNull)
+  paymentMethod     PaymentMethod?    @relation(fields: [paymentMethodId], references: [id], onDelete: SetNull)
+
+  @@index([userId, createdAt])
+  @@index([accountId, createdAt])
+  @@index([status, createdAt])
+  @@index([providerId, createdAt])
+  @@index([paymentMethodId])
+}
+
+model CardTrackingEvent {
+  id                    String              @id @default(cuid())
+  physicalCardRequestId String
+  status                DeliveryStatus
+  title                 String              @db.VarChar(160)
+  description           String?
+  location              String?             @db.VarChar(160)
+  country               String?             @db.Char(2)
+  timestamp             DateTime            @default(now())
+  carrier               String?             @db.VarChar(120)
+  trackingNumber        String?             @db.VarChar(160)
+  adminNotes            String?
+  createdAt             DateTime            @default(now())
+  physicalCardRequest   PhysicalCardRequest @relation(fields: [physicalCardRequestId], references: [id], onDelete: Cascade)
+
+  @@index([physicalCardRequestId, timestamp])
+  @@index([status, timestamp])
+  @@index([trackingNumber])
+}
+
+model EmailTracking {
+  id                    String               @id @default(cuid())
+  userId                String?
+  physicalCardRequestId String?
+  category              EmailCategory
+  recipient             String               @db.VarChar(320)
+  subject               String               @db.VarChar(255)
+  provider              String?              @db.VarChar(80)
+  providerMessageId     String?              @unique @db.VarChar(160)
+  status                EmailDeliveryStatus  @default(QUEUED)
+  opened                Boolean              @default(false)
+  clicked               Boolean              @default(false)
+  failed                Boolean              @default(false)
+  retryCount            Int                  @default(0)
+  requestedAt           DateTime             @default(now())
+  sentAt                DateTime?
+  deliveredAt           DateTime?
+  openedAt              DateTime?
+  clickedAt             DateTime?
+  failedAt              DateTime?
+  failureReason         String?
+  metadata              Json?
+  createdAt             DateTime             @default(now())
+  updatedAt             DateTime             @updatedAt
+  user                  User?                @relation(fields: [userId], references: [id], onDelete: SetNull)
+  physicalCardRequest   PhysicalCardRequest? @relation(fields: [physicalCardRequestId], references: [id], onDelete: SetNull)
+
+  @@index([userId, createdAt])
+  @@index([physicalCardRequestId, createdAt])
+  @@index([status, createdAt])
+  @@index([recipient, createdAt])
+}
+
+model NotificationDelivery {
+  id                String                      @id @default(cuid())
+  notificationId    String
+  channel           NotificationDeliveryChannel
+  status            NotificationDeliveryStatus  @default(QUEUED)
+  destination       String?                     @db.VarChar(512)
+  provider          String?                     @db.VarChar(80)
+  providerMessageId String?                     @db.VarChar(160)
+  attemptCount      Int                         @default(0)
+  nextAttemptAt     DateTime?
+  sentAt            DateTime?
+  deliveredAt       DateTime?
+  failedAt          DateTime?
+  failureReason     String?
+  metadata          Json?
+  createdAt         DateTime                    @default(now())
+  updatedAt         DateTime                    @updatedAt
+  notification      Notification                @relation(fields: [notificationId], references: [id], onDelete: Cascade)
+
+  @@unique([notificationId, channel, destination])
+  @@index([status, nextAttemptAt])
+  @@index([providerMessageId])
+}
+
+model FraudEvent {
+  id                   String        @id @default(cuid())
+  publicId             String        @unique @default(uuid()) @db.Uuid
+  userId               String?
+  accountId            String?
+  transactionId        String?
+  withdrawalId         String?
+  eventType            String        @db.VarChar(120)
+  riskScore            Int
+  decision             FraudDecision
+  machineLearningScore Decimal?      @db.Decimal(8, 6)
+  manualReview         Boolean       @default(false)
+  ruleTriggered        String?       @db.VarChar(160)
+  device               String?       @db.VarChar(255)
+  ipAddress            String?       @db.Inet
+  country              String?       @db.Char(2)
+  velocityData         Json?
+  locationMismatch     Boolean       @default(false)
+  impossibleTravel     Boolean       @default(false)
+  evidence             Json?
+  reviewedAt           DateTime?
+  resolvedAt           DateTime?
+  createdAt            DateTime      @default(now())
+  updatedAt            DateTime      @updatedAt
+  user                 User?         @relation("FraudEventUser", fields: [userId], references: [id], onDelete: SetNull)
+  account              Account?      @relation(fields: [accountId], references: [id], onDelete: SetNull)
+  transaction          Transaction?  @relation(fields: [transactionId], references: [id], onDelete: SetNull)
+  withdrawal           Withdrawal?   @relation(fields: [withdrawalId], references: [id], onDelete: SetNull)
+
+  @@index([userId, createdAt])
+  @@index([accountId, createdAt])
+  @@index([transactionId])
+  @@index([withdrawalId])
+  @@index([decision, riskScore, createdAt])
+  @@index([ipAddress, createdAt])
+}
+
+model ComplianceAssessment {
+  id                String                     @id @default(cuid())
+  publicId          String                     @unique @default(uuid()) @db.Uuid
+  userId            String?
+  accountId         String?
+  transactionId     String?
+  withdrawalId      String?
+  type              ComplianceAssessmentType
+  status            ComplianceAssessmentStatus @default(PENDING)
+  riskLevel         RiskLevel                  @default(LOW)
+  riskScore         Int?
+  provider          String?                    @db.VarChar(80)
+  providerReference String?                    @db.VarChar(160)
+  matched           Boolean                    @default(false)
+  sourceOfFunds     String?
+  sourceOfWealth    String?
+  manualReview      Boolean                    @default(false)
+  result            Json?
+  notes             String?
+  reviewedById      String?
+  reviewedAt        DateTime?
+  nextReviewAt      DateTime?
+  createdAt         DateTime                   @default(now())
+  updatedAt         DateTime                   @updatedAt
+  user              User?                      @relation("ComplianceAssessmentUser", fields: [userId], references: [id], onDelete: SetNull)
+  account           Account?                   @relation(fields: [accountId], references: [id], onDelete: SetNull)
+  transaction       Transaction?               @relation(fields: [transactionId], references: [id], onDelete: SetNull)
+  withdrawal        Withdrawal?                @relation(fields: [withdrawalId], references: [id], onDelete: SetNull)
+
+  @@index([userId, type, createdAt])
+  @@index([accountId, createdAt])
+  @@index([transactionId])
+  @@index([withdrawalId])
+  @@index([status, riskLevel, createdAt])
+  @@index([nextReviewAt])
+}
+
+model AdminMetricSnapshot {
+  id                    String   @id @default(cuid())
+  createdById           String?
+  periodStart           DateTime
+  periodEnd             DateTime
+  countryCode           String?  @db.Char(2)
+  currency              String?  @db.Char(3)
+  withdrawalsCount      BigInt   @default(0)
+  withdrawalsAmount     Decimal  @default(0) @db.Decimal(30, 8)
+  depositsCount         BigInt   @default(0)
+  depositsAmount        Decimal  @default(0) @db.Decimal(30, 8)
+  transfersCount        BigInt   @default(0)
+  transfersAmount       Decimal  @default(0) @db.Decimal(30, 8)
+  cardsCount            BigInt   @default(0)
+  loansCount            BigInt   @default(0)
+  kycPendingCount       BigInt   @default(0)
+  revenueAmount         Decimal  @default(0) @db.Decimal(30, 8)
+  feesAmount            Decimal  @default(0) @db.Decimal(30, 8)
+  pendingApprovalsCount BigInt   @default(0)
+  fraudAlertsCount      BigInt   @default(0)
+  complianceAlertsCount BigInt   @default(0)
+  metadata              Json?
+  createdAt             DateTime @default(now())
+  createdBy             User?    @relation("AdminMetricSnapshotCreator", fields: [createdById], references: [id], onDelete: SetNull)
+
+  @@unique([periodStart, periodEnd, countryCode, currency])
+  @@index([periodEnd])
+  @@index([countryCode, currency, periodEnd])
+}
+
+model Country {
+  id              String               @id @default(cuid())
+  code            String               @unique @db.Char(2)
+  iso3Code        String               @unique @db.Char(3)
+  name            String               @unique @db.VarChar(120)
+  phoneCode       String?              @db.VarChar(8)
+  defaultCurrency String?              @db.Char(3)
+  enabled         Boolean              @default(true)
+  supportsKyc     Boolean              @default(true)
+  supportsCards   Boolean              @default(true)
+  supportsLoans   Boolean              @default(false)
+  riskLevel       RiskLevel            @default(LOW)
+  metadata        Json?
+  createdAt       DateTime             @default(now())
+  updatedAt       DateTime             @updatedAt
+  limits          LimitConfiguration[]
+  fees            FeeConfiguration[]
+
+  @@index([enabled, name])
+  @@index([riskLevel])
+}
+
+model Currency {
+  id             String               @id @default(cuid())
+  code           String               @unique @db.Char(3)
+  name           String               @db.VarChar(120)
+  symbol         String?              @db.VarChar(16)
+  decimalPlaces  Int                  @default(2)
+  enabled        Boolean              @default(true)
+  isBaseCurrency Boolean              @default(false)
+  metadata       Json?
+  createdAt      DateTime             @default(now())
+  updatedAt      DateTime             @updatedAt
+  limits         LimitConfiguration[]
+  fees           FeeConfiguration[]
+
+  @@index([enabled, name])
+}
+
+model FeeConfiguration {
+  id             String     @id @default(cuid())
+  code           String     @unique @db.VarChar(80)
+  name           String     @db.VarChar(160)
+  operationType  String     @db.VarChar(80)
+  countryId      String?
+  currencyId     String?
+  riskLevel      RiskLevel?
+  feeType        FeeType
+  fixedAmount    Decimal?   @db.Decimal(30, 8)
+  percentageRate Decimal?   @db.Decimal(12, 8)
+  minimumFee     Decimal?   @db.Decimal(30, 8)
+  maximumFee     Decimal?   @db.Decimal(30, 8)
+  priority       Int        @default(100)
+  isActive       Boolean    @default(true)
+  validFrom      DateTime   @default(now())
+  validUntil     DateTime?
+  createdAt      DateTime   @default(now())
+  updatedAt      DateTime   @updatedAt
+  country        Country?   @relation(fields: [countryId], references: [id], onDelete: SetNull)
+  currency       Currency?  @relation(fields: [currencyId], references: [id], onDelete: SetNull)
+
+  @@index([operationType, isActive, priority])
+  @@index([countryId, currencyId])
+  @@index([validFrom, validUntil])
+}
+
+model LimitConfiguration {
+  id            String      @id @default(cuid())
+  code          String      @unique @db.VarChar(80)
+  name          String      @db.VarChar(160)
+  operationType String      @db.VarChar(80)
+  countryId     String?
+  currencyId    String?
+  riskLevel     RiskLevel?
+  period        LimitPeriod
+  amount        Decimal     @db.Decimal(30, 8)
+  isActive      Boolean     @default(true)
+  validFrom     DateTime    @default(now())
+  validUntil    DateTime?
+  createdAt     DateTime    @default(now())
+  updatedAt     DateTime    @updatedAt
+  country       Country?    @relation(fields: [countryId], references: [id], onDelete: SetNull)
+  currency      Currency?   @relation(fields: [currencyId], references: [id], onDelete: SetNull)
+
+  @@index([operationType, period, isActive])
+  @@index([countryId, currencyId, riskLevel])
+  @@index([validFrom, validUntil])
+}
+
+model FeatureFlag {
+  id          String   @id @default(cuid())
+  key         String   @unique @db.VarChar(160)
+  description String?
+  enabled     Boolean  @default(false)
+  rollout     Int      @default(0)
+  countries   String[]
+  userRoles   String[]
+  conditions  Json?
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  @@index([enabled, key])
+}
+
+model MaintenanceWindow {
+  id          String            @id @default(cuid())
+  title       String            @db.VarChar(160)
+  description String?
+  status      MaintenanceStatus @default(SCHEDULED)
+  startsAt    DateTime
+  endsAt      DateTime
+  services    String[]
+  countries   String[]
+  createdAt   DateTime          @default(now())
+  updatedAt   DateTime          @updatedAt
+
+  @@index([status, startsAt])
+  @@index([startsAt, endsAt])
 }
 
 enum UserRole {
@@ -1750,4 +2585,182 @@ enum LimitPeriod {
   WEEKLY
   MONTHLY
   YEARLY
+}
+
+enum WithdrawalMethodType {
+  BANK_TRANSFER
+  DEBIT_CARD
+  MOBILE_WALLET
+  NOVERA_WALLET
+}
+
+enum WithdrawalStatus {
+  DRAFT
+  PENDING
+  PROCESSING
+  COMPLETED
+  FAILED
+  CANCELLED
+}
+
+enum WithdrawalComplianceStatus {
+  PENDING
+  APPROVED
+  MANUAL_REVIEW
+  REJECTED
+  BLOCKED
+}
+
+enum WalletStatus {
+  PENDING
+  ACTIVE
+  RESTRICTED
+  FROZEN
+  CLOSED
+}
+
+enum WalletTransactionType {
+  TOP_UP
+  WITHDRAWAL
+  TRANSFER_IN
+  TRANSFER_OUT
+  PAYMENT
+  REFUND
+  FEE
+  ADJUSTMENT
+  REVERSAL
+}
+
+enum PaymentMethodType {
+  VISA
+  MASTERCARD
+  APPLE_PAY
+  GOOGLE_PAY
+  SEPA
+  ACH
+  SWIFT
+  BANK_TRANSFER
+  MOBILE_WALLET
+  OPEN_BANKING
+}
+
+enum PaymentMethodStatus {
+  ACTIVE
+  INACTIVE
+  DEGRADED
+  MAINTENANCE
+}
+
+enum ProviderEnvironment {
+  SANDBOX
+  PRODUCTION
+}
+
+enum ProviderStatus {
+  ACTIVE
+  INACTIVE
+  DEGRADED
+  MAINTENANCE
+  DISABLED
+}
+
+enum ProviderHealthStatus {
+  UNKNOWN
+  HEALTHY
+  DEGRADED
+  UNAVAILABLE
+}
+
+enum CardQualityCheckStatus {
+  PENDING
+  PASSED
+  FAILED
+  REWORK_REQUIRED
+}
+
+enum EmailCategory {
+  REQUESTED
+  APPROVED
+  PRODUCED
+  SHIPPED
+  DELIVERED
+  ACTIVATED
+  LOCKED
+  UNLOCKED
+  REJECTED
+  SECURITY
+  TRANSACTION
+  TRANSFER
+  LOAN
+  DEPOSIT
+  WITHDRAWAL
+  SYSTEM
+}
+
+enum EmailDeliveryStatus {
+  QUEUED
+  SENT
+  DELIVERED
+  OPENED
+  CLICKED
+  FAILED
+  BOUNCED
+  CANCELLED
+}
+
+enum NotificationDeliveryChannel {
+  EMAIL
+  PUSH
+  SMS
+  IN_APP
+  WEBHOOK
+}
+
+enum NotificationDeliveryStatus {
+  QUEUED
+  PROCESSING
+  SENT
+  DELIVERED
+  READ
+  FAILED
+  CANCELLED
+}
+
+enum FraudDecision {
+  ALLOW
+  REVIEW
+  BLOCK
+  DECLINE
+  CONFIRMED_FRAUD
+  FALSE_POSITIVE
+}
+
+enum ComplianceAssessmentType {
+  AML
+  KYC
+  PEP
+  SANCTIONS
+  WATCHLIST
+  SOURCE_OF_FUNDS
+  SOURCE_OF_WEALTH
+  ADVERSE_MEDIA
+  TRANSACTION_MONITORING
+}
+
+enum ComplianceAssessmentStatus {
+  PENDING
+  IN_PROGRESS
+  CLEAR
+  POSSIBLE_MATCH
+  CONFIRMED_MATCH
+  MANUAL_REVIEW
+  REJECTED
+  ERROR
+}
+
+enum MaintenanceStatus {
+  SCHEDULED
+  ACTIVE
+  COMPLETED
+  CANCELLED
 }

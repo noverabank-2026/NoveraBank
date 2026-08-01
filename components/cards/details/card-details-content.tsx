@@ -30,6 +30,7 @@ export type CardDetailsContentData = {
   cardholderName: string;
   formattedBalance: string;
   formattedAvailableBalance?: string;
+
   linkedAccount: {
     id: string;
     displayName: string;
@@ -37,11 +38,13 @@ export type CardDetailsContentData = {
     currency: string;
     formattedAvailableBalance: string;
   };
+
   spending: {
     formattedSpentThisMonth: string;
     formattedMonthlyLimit: string;
     formattedAvailableLimit: string;
   };
+
   transactions: CardDetailsTransaction[];
 };
 
@@ -56,8 +59,10 @@ export default function CardDetailsContent({
   onReplaceCard,
   onCancelCard,
 }: CardDetailsContentProps) {
-  const [balanceHidden, setBalanceHidden] =
-    useState(false);
+  const [
+    balanceHidden,
+    setBalanceHidden,
+  ] = useState(false);
 
   return (
     <main className="min-h-screen bg-slate-50 pb-28">
@@ -76,11 +81,12 @@ export default function CardDetailsContent({
               data.formattedAvailableBalance
             }
             hidden={balanceHidden}
-            onToggleVisibility={() =>
+            onToggleVisibility={() => {
               setBalanceHidden(
-                (current) => !current,
-              )
-            }
+                (current) =>
+                  !current,
+              );
+            }}
           />
         </div>
       </section>
@@ -93,10 +99,20 @@ export default function CardDetailsContent({
           />
 
           <CardSensitiveDetails
-            maskedNumber={data.maskedNumber}
-            fullNumber={data.fullNumber}
+            cardId={data.id}
+            maskedNumber={
+              data.maskedNumber
+            }
+            fullNumber={
+              data.fullNumber ??
+              null
+            }
             expiry={data.expiry}
-            cvv={data.cvv}
+            cvv={
+              data.cvv ??
+              null
+            }
+            status={data.status}
           />
 
           <CardInformation
@@ -114,11 +130,15 @@ export default function CardDetailsContent({
               data.linkedAccount.id
             }
             accountName={
-              data.linkedAccount.displayName
+              data.linkedAccount
+                .displayName
             }
-            iban={data.linkedAccount.iban}
+            iban={
+              data.linkedAccount.iban
+            }
             currency={
-              data.linkedAccount.currency
+              data.linkedAccount
+                .currency
             }
             formattedAvailableBalance={
               data.linkedAccount
@@ -143,12 +163,18 @@ export default function CardDetailsContent({
 
           <CardTransactionList
             cardId={data.id}
-            transactions={data.transactions}
+            transactions={
+              data.transactions
+            }
           />
 
           <CardDangerZone
-            onReplace={onReplaceCard}
-            onCancel={onCancelCard}
+            onReplace={
+              onReplaceCard
+            }
+            onCancel={
+              onCancelCard
+            }
           />
         </div>
       </section>
