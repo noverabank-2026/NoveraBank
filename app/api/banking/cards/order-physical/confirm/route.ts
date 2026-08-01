@@ -1,127 +1,920 @@
 import {
+  createHmac,
+  timingSafeEqual,
+} from "node:crypto";
+
+import {
+  CardNetwork,
+} from "@prisma/client";
+import {
+  z,
+} from "zod";
+
+import {
+  createPhysicalCardOrder,
+} from "@/lib/cards/card-order-service";
+import {
   createKycJsonResponse,
   handleKycRouteError,
   requireKycUser,
 } from "@/lib/kyc/server";
+import {
+  prisma,
+} from "@/lib/prisma";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 export const revalidate = 0;
 
-import { createHmac, timingSafeEqual } from "node:crypto";
+const QUOTE_CURRENCY = "EUR";
 
-type QuotePayload = {
-  userId: string;
-  values: Record<string, unknown>;
-  cardFee: string;
-  shippingFee: string;
-  taxAmount: string;
-  totalAmount: string;
-  currency: string;
-  estimatedDelivery: string;
-  expiresAt: string;
-};
+const SUPPORTED_CARD_PRODUCTS = [
+  "novera-visa-debit",
+  "novera-mastercard-debit",
+] as const;
 
-function getSecret(): string {
-  return process.env.CARD_ORDER_QUOTE_SECRET?.trim()
-    || process.env.AUTH_SECRET?.trim()
-    || process.env.NEXTAUTH_SECRET?.trim()
-    || "development-card-order-secret-change-me";
-}
+const SUPPORTED_SHIPPING_METHODS = [
+  "free",
+  "standard",
+  "express",
+] as const;
 
-export function signQuote(payload: QuotePayload): string {
-  const encoded = Buffer.from(JSON.stringify(payload)).toString("base64url");
-  const signature = createHmac("sha256", getSecret()).update(encoded).digest("base64url");
-  return `${encoded}.${signature}`;
-}
+type CardProductId =
+  (typeof SUPPORTED_CARD_PRODUCTS)[number];
 
-export function verifyQuote(token: string): QuotePayload | null {
-  const [encoded, signature] = token.split(".");
-  if (!encoded || !signature) return null;
+type ShippingMethodId =
+  (typeof SUPPORTED_SHIPPING_METHODS)[number];
 
-  const expected = createHmac("sha256", getSecret()).update(encoded).digest("base64url");
-  const actualBuffer = Buffer.from(signature);
-  const expectedBuffer = Buffer.from(expected);
+type ShippingMethodConfiguration =
+  Readonly<{
+    id: ShippingMethodId;
+    name: string;
+    fee: number;
+    estimatedDelivery: string;
+  }>;
 
-  if (
-    actualBuffer.length !== expectedBuffer.length
-    || !timingSafeEqual(actualBuffer, expectedBuffer)
-  ) {
-    return null;
+const quoteValuesSchema = z
+  .object({
+    productId: z.enum(
+      SUPPORTED_CARD_PRODUCTS,
+    ),
+
+    accountId: z
+      .string()
+      .trim()
+      .min(1)
+      .max(191),
+
+    cardholderName: z
+      .string()
+      .trim()
+      .min(2)
+      .max(80),
+
+    addressLine1: z
+      .string()
+      .trim()
+      .min(3)
+      .max(255),
+
+    addressLine2: z
+      .string()
+      .trim()
+      .max(255),
+
+    city: z
+      .string()
+      .trim()
+      .min(2)
+      .max(120),
+
+    stateOrRegion: z
+      .string()
+      .trim()
+      .max(120),
+
+    postalCode: z
+      .string()
+      .trim()
+      .min(3)
+      .max(32),
+
+    countryCode: z
+      .string()
+      .trim()
+      .length(2)
+      .transform((value) =>
+        value.toUpperCase(),
+      ),
+
+    phone: z
+      .string()
+      .trim()
+      .min(7)
+      .max(32),
+
+    shippingMethodId: z.enum(
+      SUPPORTED_SHIPPING_METHODS,
+    ),
+
+    termsAccepted:
+      z.literal(true),
+  })
+  .strict();
+
+const quotePayloadSchema = z
+  .object({
+    quoteId: z
+      .string()
+      .uuid(),
+
+    userId: z
+      .string()
+      .trim()
+      .min(1),
+
+    values:
+      quoteValuesSchema,
+
+    cardFee: z
+      .string()
+      .regex(
+        /^\d+(?:\.\d{1,2})?$/,
+      ),
+
+    shippingFee: z
+      .string()
+      .regex(
+        /^\d+(?:\.\d{1,2})?$/,
+      ),
+
+    taxAmount: z
+      .string()
+      .regex(
+        /^\d+(?:\.\d{1,2})?$/,
+      ),
+
+    totalAmount: z
+      .string()
+      .regex(
+        /^\d+(?:\.\d{1,2})?$/,
+      ),
+
+    currency:
+      z.literal(
+        QUOTE_CURRENCY,
+      ),
+
+    estimatedDelivery: z
+      .string()
+      .trim()
+      .min(1)
+      .max(80),
+
+    issuedAt: z
+      .string()
+      .datetime(),
+
+    expiresAt: z
+      .string()
+      .datetime(),
+  })
+  .strict();
+
+const confirmationSchema = z
+  .object({
+    quoteToken: z
+      .string()
+      .trim()
+      .min(20)
+      .max(20_000),
+
+    idempotencyKey: z
+      .string()
+      .uuid(),
+  })
+  .strict();
+
+type QuotePayload =
+  z.infer<
+    typeof quotePayloadSchema
+  >;
+
+function getQuoteSecret(): string {
+  const secret =
+    process.env
+      .CARD_ORDER_QUOTE_SECRET
+      ?.trim() ||
+    process.env.AUTH_SECRET?.trim() ||
+    process.env
+      .NEXTAUTH_SECRET
+      ?.trim();
+
+  if (secret) {
+    return secret;
   }
 
-  const payload = JSON.parse(Buffer.from(encoded, "base64url").toString("utf8")) as QuotePayload;
-  if (new Date(payload.expiresAt).getTime() <= Date.now()) return null;
-  return payload;
+  if (
+    process.env.NODE_ENV ===
+    "production"
+  ) {
+    throw new Error(
+      "CARD_ORDER_QUOTE_SECRET is required in production.",
+    );
+  }
+
+  return "development-card-order-secret-change-me";
 }
 
-import { z } from "zod";
-import { prisma } from "@/lib/prisma";
-import { createPhysicalCardOrder } from "@/lib/cards/card-order-service";
+function getShippingMethod(
+  id: ShippingMethodId,
+): ShippingMethodConfiguration {
+  switch (id) {
+    case "free":
+      return {
+        id: "free",
+        name: "Free Delivery",
+        fee: 0,
+        estimatedDelivery:
+          "15–30 business days",
+      };
 
-const schema = z.object({
-  quoteToken: z.string().min(20),
-  idempotencyKey: z.string().uuid(),
-});
+    case "standard":
+      return {
+        id: "standard",
+        name: "Standard Delivery",
+        fee: 4.99,
+        estimatedDelivery:
+          "5–10 business days",
+      };
 
-export async function POST(request: Request): Promise<Response> {
+    case "express":
+      return {
+        id: "express",
+        name: "Express Delivery",
+        fee: 14.99,
+        estimatedDelivery:
+          "2–4 business days",
+      };
+  }
+}
+
+function getCardFee(
+  productId: CardProductId,
+): number {
+  switch (productId) {
+    case "novera-visa-debit":
+    case "novera-mastercard-debit":
+      return 0;
+  }
+}
+
+function getCardNetwork(
+  productId: CardProductId,
+): CardNetwork {
+  switch (productId) {
+    case "novera-mastercard-debit":
+      return CardNetwork.MASTERCARD;
+
+    case "novera-visa-debit":
+      return CardNetwork.VISA;
+  }
+}
+
+function roundMoney(
+  value: number,
+): number {
+  return Math.round(
+    (value + Number.EPSILON) *
+      100,
+  ) / 100;
+}
+
+function compareMoney(
+  firstValue: string,
+  secondValue: number,
+): boolean {
+  const parsedValue =
+    Number(firstValue);
+
+  if (
+    !Number.isFinite(
+      parsedValue,
+    )
+  ) {
+    return false;
+  }
+
+  return (
+    roundMoney(parsedValue) ===
+    roundMoney(secondValue)
+  );
+}
+
+function verifyQuoteToken(
+  token: string,
+): QuotePayload | null {
   try {
-    const user = await requireKycUser();
-    const parsed = schema.safeParse(await request.json());
+    const segments =
+      token.split(".");
 
-    if (!parsed.success) {
-      return createKycJsonResponse({ success: false, code: "INVALID_CONFIRMATION", message: "Invalid card order confirmation." }, 422);
+    if (
+      segments.length !== 2
+    ) {
+      return null;
     }
 
-    const quote = verifyQuote(parsed.data.quoteToken);
-    if (!quote || quote.userId !== user.id) {
-      return createKycJsonResponse({ success: false, code: "QUOTE_INVALID_OR_EXPIRED", message: "The card order quote is invalid or expired." }, 409);
+    const [
+      encodedPayload,
+      receivedSignature,
+    ] = segments;
+
+    if (
+      !encodedPayload ||
+      !receivedSignature
+    ) {
+      return null;
     }
 
-    const values = quote.values as {
-      accountId: string;
-      cardholderName: string;
-      addressLine1: string;
-      addressLine2: string;
-      city: string;
-      stateOrRegion: string;
-      postalCode: string;
-      countryCode: string;
-      phone: string;
-      productId: string;
-    };
+    const expectedSignature =
+      createHmac(
+        "sha256",
+        getQuoteSecret(),
+      )
+        .update(encodedPayload)
+        .digest("base64url");
 
-    const address = await prisma.address.create({
-      data: {
-        userId: user.id,
-        label: "Card delivery",
-        line1: values.addressLine1,
-        line2: values.addressLine2 || null,
-        city: values.city,
-        stateRegion: values.stateOrRegion || null,
-        postalCode: values.postalCode,
-        countryCode: values.countryCode.toUpperCase(),
+    const receivedBuffer =
+      Buffer.from(
+        receivedSignature,
+        "utf8",
+      );
+
+    const expectedBuffer =
+      Buffer.from(
+        expectedSignature,
+        "utf8",
+      );
+
+    if (
+      receivedBuffer.length !==
+      expectedBuffer.length
+    ) {
+      return null;
+    }
+
+    if (
+      !timingSafeEqual(
+        receivedBuffer,
+        expectedBuffer,
+      )
+    ) {
+      return null;
+    }
+
+    const decodedPayload =
+      Buffer.from(
+        encodedPayload,
+        "base64url",
+      ).toString("utf8");
+
+    const rawPayload: unknown =
+      JSON.parse(
+        decodedPayload,
+      );
+
+    const parsedPayload =
+      quotePayloadSchema.safeParse(
+        rawPayload,
+      );
+
+    if (
+      !parsedPayload.success
+    ) {
+      return null;
+    }
+
+    const payload =
+      parsedPayload.data;
+
+    const issuedAt =
+      new Date(
+        payload.issuedAt,
+      ).getTime();
+
+    const expiresAt =
+      new Date(
+        payload.expiresAt,
+      ).getTime();
+
+    if (
+      !Number.isFinite(
+        issuedAt,
+      ) ||
+      !Number.isFinite(
+        expiresAt,
+      ) ||
+      expiresAt <= Date.now() ||
+      issuedAt > Date.now() +
+        60_000 ||
+      expiresAt <= issuedAt
+    ) {
+      return null;
+    }
+
+    return payload;
+  } catch {
+    return null;
+  }
+}
+
+function verifyQuoteAmounts(
+  quote: QuotePayload,
+): boolean {
+  const shippingMethod =
+    getShippingMethod(
+      quote.values
+        .shippingMethodId,
+    );
+
+  const cardFee =
+    getCardFee(
+      quote.values.productId,
+    );
+
+  const shippingFee =
+    shippingMethod.fee;
+
+  const taxAmount = 0;
+
+  const totalAmount =
+    roundMoney(
+      cardFee +
+        shippingFee +
+        taxAmount,
+    );
+
+  return (
+    compareMoney(
+      quote.cardFee,
+      cardFee,
+    ) &&
+    compareMoney(
+      quote.shippingFee,
+      shippingFee,
+    ) &&
+    compareMoney(
+      quote.taxAmount,
+      taxAmount,
+    ) &&
+    compareMoney(
+      quote.totalAmount,
+      totalAmount,
+    ) &&
+    quote.estimatedDelivery ===
+      shippingMethod
+        .estimatedDelivery
+  );
+}
+
+async function findOrCreateDeliveryAddress(
+  input: Readonly<{
+    userId: string;
+    line1: string;
+    line2: string;
+    city: string;
+    stateRegion: string;
+    postalCode: string;
+    countryCode: string;
+  }>,
+): Promise<{
+  id: string;
+}> {
+  const normalizedLine2 =
+    input.line2.trim() || null;
+
+  const normalizedStateRegion =
+    input.stateRegion.trim() ||
+    null;
+
+  const existingAddress =
+    await prisma.address.findFirst({
+      where: {
+        userId:
+          input.userId,
+
+        line1:
+          input.line1,
+
+        line2:
+          normalizedLine2,
+
+        city:
+          input.city,
+
+        stateRegion:
+          normalizedStateRegion,
+
+        postalCode:
+          input.postalCode,
+
+        countryCode:
+          input.countryCode,
+      },
+
+      select: {
+        id: true,
+      },
+
+      orderBy: {
+        createdAt:
+          "desc",
       },
     });
 
-    const order = await createPhysicalCardOrder(user.id, {
-      accountId: values.accountId,
-      deliveryAddressId: address.id,
-      cardholderName: values.cardholderName,
-      network: values.productId.includes("mastercard") ? "MASTERCARD" : "VISA",
-    });
+  if (existingAddress) {
+    return existingAddress;
+  }
 
-    return createKycJsonResponse({
-      success: true,
-      order: {
-        id: order.id,
-        publicId: order.id,
-        reference: order.providerReference ?? order.id,
-        status: order.status,
-        createdAt: order.createdAt.toISOString(),
+  return prisma.address.create({
+    data: {
+      userId:
+        input.userId,
+
+      label:
+        "Card delivery",
+
+      line1:
+        input.line1,
+
+      line2:
+        normalizedLine2,
+
+      city:
+        input.city,
+
+      stateRegion:
+        normalizedStateRegion,
+
+      postalCode:
+        input.postalCode,
+
+      countryCode:
+        input.countryCode,
+
+      isPrimary:
+        false,
+
+      isVerified:
+        false,
+    },
+
+    select: {
+      id: true,
+    },
+  });
+}
+
+export async function POST(
+  request: Request,
+): Promise<Response> {
+  try {
+    const user =
+      await requireKycUser();
+
+    const requestBody: unknown =
+      await request
+        .json()
+        .catch(() => null);
+
+    const parsedRequest =
+      confirmationSchema.safeParse(
+        requestBody,
+      );
+
+    if (
+      !parsedRequest.success
+    ) {
+      return createKycJsonResponse(
+        {
+          success: false,
+
+          code:
+            "INVALID_CONFIRMATION",
+
+          message:
+            "Invalid card order confirmation.",
+
+          fieldErrors:
+            parsedRequest.error
+              .flatten()
+              .fieldErrors,
+        },
+        422,
+      );
+    }
+
+    const quote =
+      verifyQuoteToken(
+        parsedRequest.data
+          .quoteToken,
+      );
+
+    if (
+      !quote ||
+      quote.userId !== user.id
+    ) {
+      return createKycJsonResponse(
+        {
+          success: false,
+
+          code:
+            "QUOTE_INVALID_OR_EXPIRED",
+
+          message:
+            "The card order quote is invalid or expired.",
+        },
+        409,
+      );
+    }
+
+    if (
+      !verifyQuoteAmounts(
+        quote,
+      )
+    ) {
+      return createKycJsonResponse(
+        {
+          success: false,
+
+          code:
+            "QUOTE_AMOUNT_MISMATCH",
+
+          message:
+            "The card order quote no longer matches the available delivery options. Request a new quote.",
+        },
+        409,
+      );
+    }
+
+    const values =
+      quote.values;
+
+    const account =
+      await prisma.account.findFirst({
+        where: {
+          id:
+            values.accountId,
+
+          userId:
+            user.id,
+
+          status:
+            "ACTIVE",
+        },
+
+        select: {
+          id: true,
+          currency: true,
+        },
+      });
+
+    if (!account) {
+      return createKycJsonResponse(
+        {
+          success: false,
+
+          code:
+            "CARD_ACCOUNT_NOT_FOUND",
+
+          message:
+            "The selected account was not found or is not eligible for a physical card.",
+        },
+        404,
+      );
+    }
+
+    const existingPendingRequest =
+      await prisma
+        .physicalCardRequest
+        .findFirst({
+          where: {
+            userId:
+              user.id,
+
+            status: {
+              in: [
+                "PENDING",
+                "APPROVED",
+                "IN_PRODUCTION",
+              ],
+            },
+          },
+
+          select: {
+            id: true,
+            providerReference:
+              true,
+            status: true,
+            createdAt: true,
+          },
+
+          orderBy: {
+            createdAt:
+              "desc",
+          },
+        });
+
+    if (
+      existingPendingRequest
+    ) {
+      return createKycJsonResponse(
+        {
+          success: true,
+
+          duplicate:
+            true,
+
+          order: {
+            id:
+              existingPendingRequest.id,
+
+            publicId:
+              existingPendingRequest.id,
+
+            reference:
+              existingPendingRequest
+                .providerReference ??
+              existingPendingRequest.id,
+
+            status:
+              existingPendingRequest.status,
+
+            shippingMethodId:
+              values.shippingMethodId,
+
+            estimatedDelivery:
+              quote.estimatedDelivery,
+
+            createdAt:
+              existingPendingRequest
+                .createdAt
+                .toISOString(),
+          },
+        },
+        200,
+      );
+    }
+
+    const deliveryAddress =
+      await findOrCreateDeliveryAddress({
+        userId:
+          user.id,
+
+        line1:
+          values.addressLine1,
+
+        line2:
+          values.addressLine2,
+
+        city:
+          values.city,
+
+        stateRegion:
+          values.stateOrRegion,
+
+        postalCode:
+          values.postalCode,
+
+        countryCode:
+          values.countryCode,
+      });
+
+    const network =
+      getCardNetwork(
+        values.productId,
+      );
+
+    const order =
+      await createPhysicalCardOrder(
+        user.id,
+        {
+          accountId:
+            account.id,
+
+          deliveryAddressId:
+            deliveryAddress.id,
+
+          cardholderName:
+            values.cardholderName,
+
+          network,
+        },
+      );
+
+    const shippingMethod =
+      getShippingMethod(
+        values.shippingMethodId,
+      );
+
+    return createKycJsonResponse(
+      {
+        success: true,
+
+        duplicate:
+          false,
+
+        order: {
+          id:
+            order.id,
+
+          publicId:
+            order.id,
+
+          reference:
+            order.providerReference ??
+            order.id,
+
+          status:
+            order.status,
+
+          shippingMethodId:
+            shippingMethod.id,
+
+          shippingMethodName:
+            shippingMethod.name,
+
+          shippingFee:
+            quote.shippingFee,
+
+          formattedShippingFee:
+            new Intl.NumberFormat(
+              "en-IE",
+              {
+                style:
+                  "currency",
+
+                currency:
+                  quote.currency,
+              },
+            ).format(
+              Number(
+                quote.shippingFee,
+              ),
+            ),
+
+          totalAmount:
+            quote.totalAmount,
+
+          formattedTotalAmount:
+            new Intl.NumberFormat(
+              "en-IE",
+              {
+                style:
+                  "currency",
+
+                currency:
+                  quote.currency,
+              },
+            ).format(
+              Number(
+                quote.totalAmount,
+              ),
+            ),
+
+          estimatedDelivery:
+            quote.estimatedDelivery,
+
+          createdAt:
+            order.createdAt
+              .toISOString(),
+        },
       },
-    }, 201);
+      201,
+    );
   } catch (error) {
-    return handleKycRouteError(error);
+    console.error(
+      "[PHYSICAL_CARD_CONFIRM_ROUTE_ERROR]",
+      error instanceof Error
+        ? {
+            name:
+              error.name,
+
+            message:
+              error.message,
+
+            stack:
+              process.env
+                .NODE_ENV ===
+              "development"
+                ? error.stack
+                : undefined,
+          }
+        : error,
+    );
+
+    return handleKycRouteError(
+      error,
+    );
   }
 }
