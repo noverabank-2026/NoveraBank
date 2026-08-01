@@ -196,8 +196,8 @@ const ROUTE_TITLES: readonly {
     description: "Manage your balances and bank accounts.",
   },
   {
-    path: "/transfer",
-    title: "Transfer",
+    path: "/transfers",
+    title: "Transfers",
     description: "Send money securely.",
   },
   {
