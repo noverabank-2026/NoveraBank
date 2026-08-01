@@ -98,8 +98,8 @@ const DEFAULT_NAVIGATION_ITEMS: readonly MobileBankingNavigationItem[] = [
   },
   {
     id: "transfer",
-    label: "Transfer",
-    href: "/transfer",
+    label: "Transfers",
+    href: "/transfers",
     icon: ArrowUpDown,
     matchingPaths: [
       "/transfer",
