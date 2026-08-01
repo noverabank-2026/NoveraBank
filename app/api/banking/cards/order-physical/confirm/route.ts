@@ -5,6 +5,7 @@ import {
 
 import {
   CardNetwork,
+  Prisma,
 } from "@prisma/client";
 import {
   z,
@@ -15,7 +16,6 @@ import {
 } from "@/lib/cards/card-order-service";
 import {
   createKycJsonResponse,
-  handleKycRouteError,
   requireKycUser,
 } from "@/lib/kyc/server";
 import {
@@ -311,6 +311,26 @@ function compareMoney(
   );
 }
 
+function formatMoney(
+  amount: string,
+  currency: string,
+): string {
+  const numericAmount =
+    Number(amount);
+
+  return new Intl.NumberFormat(
+    "en-IE",
+    {
+      style: "currency",
+      currency,
+    },
+  ).format(
+    Number.isFinite(numericAmount)
+      ? numericAmount
+      : 0,
+  );
+}
+
 function verifyQuoteToken(
   token: string,
 ): QuotePayload | null {
@@ -415,8 +435,8 @@ function verifyQuoteToken(
         expiresAt,
       ) ||
       expiresAt <= Date.now() ||
-      issuedAt > Date.now() +
-        60_000 ||
+      issuedAt >
+        Date.now() + 60_000 ||
       expiresAt <= issuedAt
     ) {
       return null;
@@ -573,6 +593,119 @@ async function findOrCreateDeliveryAddress(
       id: true,
     },
   });
+}
+
+function handleCardOrderError(
+  error: unknown,
+): Response {
+  console.error(
+    "[PHYSICAL_CARD_CONFIRM_ROUTE_ERROR]",
+    error instanceof Error
+      ? {
+          name:
+            error.name,
+
+          message:
+            error.message,
+
+          stack:
+            process.env
+              .NODE_ENV ===
+            "development"
+              ? error.stack
+              : undefined,
+        }
+      : error,
+  );
+
+  if (
+    error instanceof
+      Prisma.PrismaClientKnownRequestError
+  ) {
+    if (
+      error.code === "P2002"
+    ) {
+      return createKycJsonResponse(
+        {
+          success: false,
+
+          code:
+            "CARD_ORDER_ALREADY_EXISTS",
+
+          message:
+            "A physical card order already exists for this account.",
+        },
+        409,
+      );
+    }
+
+    if (
+      error.code === "P2003"
+    ) {
+      return createKycJsonResponse(
+        {
+          success: false,
+
+          code:
+            "CARD_ORDER_RELATION_INVALID",
+
+          message:
+            "The selected account or delivery address is no longer available.",
+        },
+        409,
+      );
+    }
+
+    if (
+      error.code === "P2025"
+    ) {
+      return createKycJsonResponse(
+        {
+          success: false,
+
+          code:
+            "CARD_ORDER_RESOURCE_NOT_FOUND",
+
+          message:
+            "A required account or delivery record could not be found.",
+        },
+        404,
+      );
+    }
+  }
+
+  if (
+    error instanceof Error &&
+    error.message.includes(
+      "CARD_ORDER_QUOTE_SECRET",
+    )
+  ) {
+    return createKycJsonResponse(
+      {
+        success: false,
+
+        code:
+          "CARD_ORDER_CONFIGURATION_ERROR",
+
+        message:
+          "The card order service is not configured correctly. Please contact support.",
+      },
+      503,
+    );
+  }
+
+  return createKycJsonResponse(
+    {
+      success: false,
+
+      code:
+        "PHYSICAL_CARD_ORDER_FAILED",
+
+      message:
+        "We could not submit your physical card order. Please verify your information and try again.",
+    },
+    500,
+  );
 }
 
 export async function POST(
@@ -848,38 +981,18 @@ export async function POST(
             quote.shippingFee,
 
           formattedShippingFee:
-            new Intl.NumberFormat(
-              "en-IE",
-              {
-                style:
-                  "currency",
-
-                currency:
-                  quote.currency,
-              },
-            ).format(
-              Number(
-                quote.shippingFee,
-              ),
+            formatMoney(
+              quote.shippingFee,
+              quote.currency,
             ),
 
           totalAmount:
             quote.totalAmount,
 
           formattedTotalAmount:
-            new Intl.NumberFormat(
-              "en-IE",
-              {
-                style:
-                  "currency",
-
-                currency:
-                  quote.currency,
-              },
-            ).format(
-              Number(
-                quote.totalAmount,
-              ),
+            formatMoney(
+              quote.totalAmount,
+              quote.currency,
             ),
 
           estimatedDelivery:
@@ -893,27 +1006,7 @@ export async function POST(
       201,
     );
   } catch (error) {
-    console.error(
-      "[PHYSICAL_CARD_CONFIRM_ROUTE_ERROR]",
-      error instanceof Error
-        ? {
-            name:
-              error.name,
-
-            message:
-              error.message,
-
-            stack:
-              process.env
-                .NODE_ENV ===
-              "development"
-                ? error.stack
-                : undefined,
-          }
-        : error,
-    );
-
-    return handleKycRouteError(
+    return handleCardOrderError(
       error,
     );
   }
