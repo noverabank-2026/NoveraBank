@@ -440,6 +440,8 @@ model Account {
   ledgerAccountId      String                   @unique
   accountNumber        String                   @unique @db.VarChar(34)
   iban                 String?                  @unique @db.VarChar(34)
+  normalizedIban       String?                  @unique @db.VarChar(34)
+  bankCode             String                   @default("20220800") @db.Char(8)
   bic                  String?                  @db.VarChar(11)
   type                 AccountType
   ownershipType        AccountOwnershipType     @default(INDIVIDUAL)
