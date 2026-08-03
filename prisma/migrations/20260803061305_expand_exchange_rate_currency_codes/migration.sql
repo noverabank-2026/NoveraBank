@@ -1,0 +1,3 @@
+-- AlterTable
+ALTER TABLE "ExchangeRate" ALTER COLUMN "baseCurrency" SET DATA TYPE VARCHAR(10),
+ALTER COLUMN "quoteCurrency" SET DATA TYPE VARCHAR(10);

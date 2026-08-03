@@ -11,7 +11,7 @@ import {
 export const metadata: Metadata = {
   title: "Dashboard | Novera Bank",
   description:
-    "View your Novera Bank balance, IBAN, accounts and recent banking activity.",
+    "View your Novera Bank balance, IBAN, accounts, cards, recent transactions and loan activity.",
 };
 
 export const runtime = "nodejs";
@@ -21,19 +21,27 @@ export const revalidate = 0;
 /**
  * Customer dashboard page.
  *
- * The shared banking layout already renders the global header and navigation.
- * This page renders only the dashboard content to avoid duplicate navigation.
+ * The shared banking layout already renders the global header
+ * and navigation. The DashboardContent component renders:
+ * balances, accounts, recent transactions, loan history
+ * and the Novera Visa card section.
  */
 export default async function DashboardPage() {
-  const authenticatedUser = await requireKycUser();
+  const authenticatedUser =
+    await requireKycUser();
 
-  const dashboard = await getDashboardData({
-    userId: authenticatedUser.id,
-    ensurePrimaryAccount: true,
-    transactionLimit: 5,
-    accountLimit: 8,
-    cardLimit: 3,
-  });
+  const dashboard =
+    await getDashboardData({
+      userId: authenticatedUser.id,
+      ensurePrimaryAccount: true,
+      transactionLimit: 5,
+      accountLimit: 8,
+      cardLimit: 3,
+    });
 
-  return <DashboardContent data={dashboard} />;
+  return (
+    <DashboardContent
+      data={dashboard}
+    />
+  );
 }

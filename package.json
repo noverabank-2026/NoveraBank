@@ -7,7 +7,18 @@
     "build": "next build",
     "start": "next start",
     "lint": "eslint",
-    "create-super-admin": "tsx scripts/create-super-admin.ts"
+
+    "create-super-admin": "tsx scripts/create-super-admin.ts",
+
+    "provision:accounts": "tsx scripts/provision-existing-customer-accounts.ts",
+
+    "seed:withdraw": "tsx scripts/seed-withdrawal-methods.ts",
+    "seed:deposit-methods": "tsx scripts/seed-deposit-payment-methods.ts",
+    "seed:deposit-exchange-rate": "tsx scripts/seed-eur-usdt-exchange-rate.ts",
+
+    "seed:loan-products": "tsx scripts/seed-loan-products.ts",
+    "seed:loan-rates": "tsx scripts/seed-loan-interest-rates.ts",
+    "seed:loan-terms": "tsx scripts/seed-loan-terms.ts"
   },
   "dependencies": {
     "@hookform/resolvers": "^5.5.7",

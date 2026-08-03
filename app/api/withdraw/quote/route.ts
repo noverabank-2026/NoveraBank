@@ -31,7 +31,9 @@ export async function POST(
   request: Request,
 ): Promise<Response> {
   try {
-    const user = await requireKycUser();
+    const authenticatedUser =
+      await requireKycUser();
+
     const body = await readJsonBody(request);
 
     if (body === null) {
@@ -39,13 +41,15 @@ export async function POST(
         {
           success: false,
           code: "INVALID_JSON",
-          message: "The request body is not valid JSON.",
+          message:
+            "The request body is not valid JSON.",
         },
         400,
       );
     }
 
-    const parsed = withdrawQuoteSchema.safeParse(body);
+    const parsed =
+      withdrawQuoteSchema.safeParse(body);
 
     if (!parsed.success) {
       return createKycJsonResponse(
@@ -54,21 +58,25 @@ export async function POST(
           code: "VALIDATION_ERROR",
           message:
             "The withdrawal information is invalid.",
-          fieldErrors: parsed.error.flatten().fieldErrors,
+          fieldErrors:
+            parsed.error.flatten().fieldErrors,
         },
         422,
       );
     }
 
-    const quote = await createWithdrawalQuote({
-      userId: user.id,
-      accountId: parsed.data.accountId,
-      methodId: parsed.data.methodId,
-      amount: parsed.data.amount,
-      currency: parsed.data.currency,
-      destinationDetails:
-        parsed.data.destinationDetails ?? null,
-    });
+    const quote =
+      await createWithdrawalQuote({
+        userId: authenticatedUser.id,
+        accountId: parsed.data.accountId,
+        methodId: parsed.data.methodId,
+        destinationId:
+          parsed.data.destinationId ?? null,
+        amount: parsed.data.amount,
+        currency: parsed.data.currency,
+        destinationDetails:
+          parsed.data.destinationDetails ?? null,
+      });
 
     return createKycJsonResponse(
       {
@@ -79,7 +87,7 @@ export async function POST(
       },
       201,
     );
-  } catch (error) {
+  } catch (error: unknown) {
     if (error instanceof WithdrawError) {
       return createKycJsonResponse(
         {
@@ -87,14 +95,20 @@ export async function POST(
           code: error.code,
           message: error.message,
           ...(error.details
-            ? { details: error.details }
+            ? {
+                details: error.details,
+              }
             : {}),
         },
         error.status,
       );
     }
 
-    console.error("[WITHDRAW_QUOTE_POST_ERROR]", error);
+    console.error(
+      "[WITHDRAW_QUOTE_POST_ERROR]",
+      error,
+    );
+
     return handleKycRouteError(error);
   }
 }

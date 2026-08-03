@@ -73,15 +73,16 @@ model User {
   userLimits                UserLimit[]
   webhookEndpoints          WebhookEndpoint[]
 
-  withdrawals           Withdrawal[]
-  wallets               Wallet[]
-  withdrawalLimits      WithdrawalLimit[]
-  deposits              Deposit[]
-  fraudEvents           FraudEvent[]           @relation("FraudEventUser")
-  complianceAssessments ComplianceAssessment[] @relation("ComplianceAssessmentUser")
-  emailTracking         EmailTracking[]
-  providerCredentials   ProviderCredential[]   @relation("ProviderCredentialUpdater")
-  adminMetricSnapshots  AdminMetricSnapshot[]  @relation("AdminMetricSnapshotCreator")
+  withdrawals            Withdrawal[]
+  wallets                Wallet[]
+  withdrawalLimits       WithdrawalLimit[]
+  deposits               Deposit[]
+  fraudEvents            FraudEvent[]            @relation("FraudEventUser")
+  complianceAssessments  ComplianceAssessment[]  @relation("ComplianceAssessmentUser")
+  emailTracking          EmailTracking[]
+  providerCredentials    ProviderCredential[]    @relation("ProviderCredentialUpdater")
+  adminMetricSnapshots   AdminMetricSnapshot[]   @relation("AdminMetricSnapshotCreator")
+  withdrawalDestinations WithdrawalDestination[]
 
   @@index([status])
   @@index([role])
@@ -780,8 +781,8 @@ model FeeRule {
 
 model ExchangeRate {
   id            String    @id @default(cuid())
-  baseCurrency  String    @db.Char(3)
-  quoteCurrency String    @db.Char(3)
+  baseCurrency  String    @db.VarChar(10)
+  quoteCurrency String    @db.VarChar(10)
   rate          Decimal   @db.Decimal(30, 12)
   provider      String    @db.VarChar(80)
   effectiveAt   DateTime
@@ -2763,4 +2764,43 @@ enum MaintenanceStatus {
   ACTIVE
   COMPLETED
   CANCELLED
+}
+
+model WithdrawalDestination {
+  id         String               @id @default(cuid())
+  publicId   String               @unique @default(uuid()) @db.Uuid
+  userId     String
+  methodType WithdrawalMethodType
+
+  nickname          String? @db.VarChar(120)
+  accountHolderName String  @db.VarChar(160)
+  countryCode       String  @db.Char(2)
+  currency          String  @db.Char(3)
+
+  bankName       String? @db.VarChar(160)
+  iban           String? @db.VarChar(34)
+  normalizedIban String? @db.VarChar(34)
+  bic            String? @db.VarChar(11)
+
+  cardBrand       String? @db.VarChar(40)
+  cardLast4       String? @db.Char(4)
+  cardExpiryMonth Int?
+  cardExpiryYear  Int?
+  providerToken   String? @db.VarChar(255)
+
+  walletProvider   String? @db.VarChar(80)
+  walletIdentifier String? @db.VarChar(190)
+
+  isDefault  Boolean @default(false)
+  isVerified Boolean @default(false)
+  isActive   Boolean @default(true)
+
+  createdAt DateTime  @default(now())
+  updatedAt DateTime  @updatedAt
+  deletedAt DateTime?
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, methodType, isActive])
+  @@index([normalizedIban])
 }

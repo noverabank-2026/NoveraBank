@@ -38,6 +38,15 @@ import {
   serializeWithdrawAccount,
   serializeWithdrawalHistoryItem,
 } from "@/lib/withdraw/serializers";
+import {
+  getDestinationById,
+} from "@/lib/withdraw/destinations/queries";
+import {
+  serializeWithdrawalDestination,
+} from "@/lib/withdraw/destinations/serializers";
+import type {
+  WithdrawalDestinationView,
+} from "@/lib/withdraw/destinations/types";
 import type {
   ConfirmWithdrawInput,
   ConfirmWithdrawResult,
@@ -69,6 +78,20 @@ function hashRequest(value: unknown): string {
     .digest("hex");
 }
 
+function serializeMethodMetadata(
+  metadata: Prisma.JsonValue | null,
+): Record<string, unknown> | null {
+  if (
+    metadata &&
+    typeof metadata === "object" &&
+    !Array.isArray(metadata)
+  ) {
+    return metadata as Record<string, unknown>;
+  }
+
+  return null;
+}
+
 function serializeMethod(
   method: NonNullable<
     Awaited<
@@ -91,7 +114,8 @@ function serializeMethod(
     processingTimeDescription:
       method.processingTimeDescription ||
       "Processing time depends on the selected method.",
-    minimumAmount: method.minimumAmount.toString(),
+    minimumAmount:
+      method.minimumAmount.toString(),
     maximumAmount:
       method.maximumAmount?.toString() ?? null,
     fixedFee: method.fixedFee.toString(),
@@ -99,35 +123,152 @@ function serializeMethod(
       method.percentageFee.toString(),
     supportsInstantWithdrawal:
       method.supportsInstantWithdrawal,
+    supportsRecurringWithdrawal:
+      method.supportsRecurringWithdrawal,
     priority: method.priority,
+    metadata:
+      serializeMethodMetadata(method.metadata),
   };
+}
+
+async function resolveDestination({
+  userId,
+  destinationId,
+  method,
+  account,
+}: {
+  userId: string;
+  destinationId?: string | null;
+  method: WithdrawMethod;
+  account: {
+    countryCode: string;
+    currency: string;
+  };
+}): Promise<WithdrawalDestinationView | null> {
+  if (!destinationId) {
+    return null;
+  }
+
+  const record = await getDestinationById({
+    userId,
+    destinationId,
+  });
+
+  if (!record) {
+    throw new WithdrawError(
+      "DESTINATION_NOT_FOUND",
+      "The selected withdrawal destination was not found.",
+      404,
+    );
+  }
+
+  const destination =
+    serializeWithdrawalDestination(record);
+
+  if (!destination.isActive) {
+    throw new WithdrawError(
+      "DESTINATION_UNAVAILABLE",
+      "The selected withdrawal destination is inactive.",
+      409,
+    );
+  }
+
+  if (
+    destination.methodType !== method.type
+  ) {
+    throw new WithdrawError(
+      "DESTINATION_METHOD_MISMATCH",
+      "The selected destination does not match the withdrawal method.",
+      422,
+    );
+  }
+
+  if (
+    destination.currency !== account.currency
+  ) {
+    throw new WithdrawError(
+      "DESTINATION_CURRENCY_MISMATCH",
+      "The selected destination does not support this currency.",
+      422,
+    );
+  }
+
+  if (
+    destination.countryCode !==
+    account.countryCode
+  ) {
+    throw new WithdrawError(
+      "DESTINATION_COUNTRY_MISMATCH",
+      "The selected destination does not match the source account country.",
+      422,
+    );
+  }
+
+  return destination;
+}
+
+function buildDestinationSnapshot(
+  destination: WithdrawalDestinationView | null,
+  fallback:
+    | Record<string, unknown>
+    | null
+    | undefined,
+): Prisma.InputJsonValue {
+  if (!destination) {
+    return (fallback ?? {}) as Prisma.InputJsonValue;
+  }
+
+  return {
+    destinationId: destination.id,
+    publicId: destination.publicId,
+    methodType: destination.methodType,
+    kind: destination.kind,
+    nickname: destination.nickname,
+    accountHolderName:
+      destination.accountHolderName,
+    countryCode: destination.countryCode,
+    currency: destination.currency,
+    bankName: destination.bankName,
+    maskedIban: destination.maskedIban,
+    bic: destination.bic,
+    cardBrand: destination.cardBrand,
+    cardLast4: destination.cardLast4,
+    walletProvider:
+      destination.walletProvider,
+    maskedWalletIdentifier:
+      destination.maskedWalletIdentifier,
+    isVerified: destination.isVerified,
+  } as Prisma.InputJsonValue;
 }
 
 export async function createWithdrawalQuote(
   input: WithdrawQuoteInput,
 ): Promise<WithdrawQuoteResult> {
-  const [account, method, user] = await Promise.all([
-    getWithdrawAccount(
-      input.userId,
-      input.accountId,
-    ),
-    getWithdrawalMethodById(input.methodId),
-    prisma.user.findUnique({
-      where: {
-        id: input.userId,
-      },
-      select: {
-        id: true,
-        countryCode: true,
-        kycCase: {
-          select: {
-            status: true,
-            riskLevel: true,
+  const [account, method, user] =
+    await Promise.all([
+      getWithdrawAccount(
+        input.userId,
+        input.accountId,
+      ),
+      getWithdrawalMethodById(
+        input.methodId,
+      ),
+      prisma.user.findUnique({
+        where: {
+          id: input.userId,
+        },
+        select: {
+          id: true,
+          countryCode: true,
+          kycCase: {
+            select: {
+              status: true,
+              riskLevel: true,
+            },
           },
         },
-      },
-    }),
-  ]);
+      }),
+    ]);
 
   if (!user) {
     throw new WithdrawError(
@@ -155,6 +296,7 @@ export async function createWithdrawalQuote(
 
   const serializedAccount =
     serializeWithdrawAccount(account);
+
   const serializedMethod =
     serializeMethod(method);
 
@@ -169,6 +311,20 @@ export async function createWithdrawalQuote(
     );
   }
 
+  const destination =
+    await resolveDestination({
+      userId: input.userId,
+      destinationId:
+        input.destinationId,
+      method: serializedMethod,
+      account: {
+        countryCode:
+          serializedAccount.countryCode,
+        currency:
+          serializedAccount.currency,
+      },
+    });
+
   const limits =
     await getWithdrawalLimitSnapshot({
       userId: input.userId,
@@ -177,11 +333,12 @@ export async function createWithdrawalQuote(
       currency: account.currency,
     });
 
-  const calculation = calculateWithdrawal({
-    amount: input.amount,
-    currency: input.currency,
-    method: serializedMethod,
-  });
+  const calculation =
+    calculateWithdrawal({
+      amount: input.amount,
+      currency: input.currency,
+      method: serializedMethod,
+    });
 
   const eligibility =
     evaluateWithdrawalEligibility({
@@ -201,6 +358,7 @@ export async function createWithdrawalQuote(
       amount: input.amount,
       method: serializedMethod,
       limits,
+      destination,
     });
 
   if (
@@ -265,6 +423,7 @@ export async function createWithdrawalQuote(
       quote.expiresAt.toISOString(),
     account: serializedAccount,
     method: serializedMethod,
+    destination,
     calculation,
     limits,
     eligibility,
@@ -304,8 +463,7 @@ export async function confirmWithdrawal(
   }
 
   if (
-    quote.expiresAt.getTime() <=
-    Date.now()
+    quote.expiresAt.getTime() <= Date.now()
   ) {
     throw new WithdrawError(
       "QUOTE_EXPIRED",
@@ -331,6 +489,7 @@ export async function confirmWithdrawal(
         userId: true,
         availableBalance: true,
         countryCode: true,
+        currency: true,
       },
     });
 
@@ -341,6 +500,22 @@ export async function confirmWithdrawal(
       404,
     );
   }
+
+  const serializedMethod =
+    serializeMethod(method);
+
+  const destination =
+    await resolveDestination({
+      userId: input.userId,
+      destinationId:
+        input.destinationId,
+      method: serializedMethod,
+      account: {
+        countryCode:
+          account.countryCode,
+        currency: account.currency,
+      },
+    });
 
   const security =
     await assessWithdrawalSecurity({
@@ -366,6 +541,8 @@ export async function confirmWithdrawal(
 
   const requestHash = hashRequest({
     quoteToken: input.quoteToken,
+    destinationId:
+      input.destinationId ?? null,
     userId: input.userId,
     termsVersion:
       input.termsVersion ||
@@ -437,7 +614,9 @@ export async function confirmWithdrawal(
       }
 
       const complianceStatus =
-        security.requiresManualReview
+        security.requiresManualReview ||
+        (destination &&
+          !destination.isVerified)
           ? WithdrawalComplianceStatus.MANUAL_REVIEW
           : WithdrawalComplianceStatus.APPROVED;
 
@@ -463,8 +642,10 @@ export async function confirmWithdrawal(
               security.riskScore,
             complianceStatus,
             destinationDetails:
-              (input.destinationDetails ??
-                {}) as Prisma.InputJsonValue,
+              buildDestinationSnapshot(
+                destination,
+                input.destinationDetails,
+              ),
             idempotencyKey:
               input.idempotencyKey,
             quotes: {
@@ -486,6 +667,8 @@ export async function confirmWithdrawal(
                     WITHDRAW_TERMS_VERSION,
                   riskScore:
                     security.riskScore,
+                  destinationId:
+                    destination?.id ?? null,
                 },
               },
             },
@@ -505,8 +688,7 @@ export async function confirmWithdrawal(
         await transaction.idempotencyRecord.create({
           data: {
             key: input.idempotencyKey,
-            scope:
-              "withdrawal.confirm",
+            scope: "withdrawal.confirm",
             requestHash,
             responseStatus: 201,
             responseBody: {

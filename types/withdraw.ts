@@ -6,6 +6,9 @@ import type {
 } from "@prisma/client";
 
 import type {
+  WithdrawalDestinationView,
+} from "@/lib/withdraw/destinations/types";
+import type {
   WithdrawalHistoryPage,
   WithdrawalHistoryRecord,
 } from "@/types/withdrawal-history";
@@ -67,6 +70,7 @@ export type WithdrawalQuoteView = {
   expiresAt: string;
   account: WithdrawalAccountView;
   method: WithdrawalMethodView;
+  destination: WithdrawalDestinationView | null;
   calculation: WithdrawalCalculationView;
   limits: WithdrawalLimitSnapshotView;
   eligibility: WithdrawalEligibilityView;
@@ -75,6 +79,7 @@ export type WithdrawalQuoteView = {
 export type CreateWithdrawalQuotePayload = {
   accountId: string;
   methodId: string;
+  destinationId?: string | null;
   amount: string;
   currency: string;
   destinationDetails?: Record<string, unknown> | null;
@@ -89,6 +94,7 @@ export type CreateWithdrawalQuoteSuccessResponse = {
 export type ConfirmWithdrawalPayload = {
   quoteToken: string;
   idempotencyKey: string;
+  destinationId?: string | null;
   termsAccepted: true;
   termsVersion?: string;
   destinationDetails?: Record<string, unknown> | null;
@@ -97,6 +103,7 @@ export type ConfirmWithdrawalPayload = {
 export type DirectConfirmWithdrawalPayload = {
   accountId: string;
   methodId: string;
+  destinationId?: string | null;
   amount: string;
   currency: string;
   termsAccepted: true;
@@ -140,6 +147,8 @@ export type WithdrawalReceiptView = {
   method: string;
   accountName: string;
   maskedIban: string | null;
+  destinationName?: string | null;
+  destinationIdentifier?: string | null;
   amount: string;
   fee: string;
   totalDeduction: string;
@@ -182,9 +191,16 @@ export type WithdrawalMethodSelection = {
   methodType: WithdrawalMethodType;
 };
 
+export type WithdrawalDestinationSelection = {
+  destinationId: string;
+  destination: WithdrawalDestinationView;
+};
+
 export type WithdrawalDraft = {
   account: WithdrawalAccountView;
   method: WithdrawalMethodView;
+  destination: WithdrawalDestinationView | null;
+  destinationId: string | null;
   amount: string;
   currency: string;
   destinationDetails?: Record<string, unknown> | null;
@@ -206,6 +222,7 @@ export type WithdrawalFlowState = {
 };
 
 export type {
+  WithdrawalDestinationView,
   WithdrawalHistoryPage,
   WithdrawalHistoryRecord,
   WithdrawalMethodView,

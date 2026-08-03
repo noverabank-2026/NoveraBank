@@ -1,6 +1,11 @@
 "use client";
 
-import { useCallback, useRef, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+} from "react";
 
 import type {
   WithdrawQuoteResult,
@@ -9,9 +14,13 @@ import type {
 export type CreateWithdrawQuoteInput = {
   accountId: string;
   methodId: string;
+  destinationId?: string | null;
   amount: string;
   currency: string;
-  destinationDetails?: Record<string, unknown> | null;
+  destinationDetails?: Record<
+    string,
+    unknown
+  > | null;
 };
 
 type QuoteApiResponse = {
@@ -19,14 +28,21 @@ type QuoteApiResponse = {
   quote?: WithdrawQuoteResult;
   message?: string;
   code?: string;
-  fieldErrors?: Record<string, string[] | undefined>;
+  fieldErrors?: Record<
+    string,
+    string[] | undefined
+  >;
 };
 
 export type UseWithdrawQuoteResult = {
   quote: WithdrawQuoteResult | null;
   loading: boolean;
   error: string | null;
-  fieldErrors: Record<string, string[] | undefined>;
+  errorCode: string | null;
+  fieldErrors: Record<
+    string,
+    string[] | undefined
+  >;
   createQuote: (
     input: CreateWithdrawQuoteInput,
   ) => Promise<WithdrawQuoteResult | null>;
@@ -34,18 +50,51 @@ export type UseWithdrawQuoteResult = {
   clearError: () => void;
 };
 
+function isAbortError(
+  error: unknown,
+): boolean {
+  return (
+    error instanceof DOMException &&
+    error.name === "AbortError"
+  );
+}
+
 export function useWithdrawQuote(): UseWithdrawQuoteResult {
   const [quote, setQuote] =
-    useState<WithdrawQuoteResult | null>(null);
-  const [loading, setLoading] = useState(false);
+    useState<WithdrawQuoteResult | null>(
+      null,
+    );
+
+  const [loading, setLoading] =
+    useState(false);
+
   const [error, setError] =
     useState<string | null>(null);
-  const [fieldErrors, setFieldErrors] = useState<
-    Record<string, string[] | undefined>
-  >({});
+
+  const [errorCode, setErrorCode] =
+    useState<string | null>(null);
+
+  const [fieldErrors, setFieldErrors] =
+    useState<
+      Record<
+        string,
+        string[] | undefined
+      >
+    >({});
 
   const requestControllerRef =
-    useRef<AbortController | null>(null);
+    useRef<AbortController | null>(
+      null,
+    );
+
+  const mountedRef = useRef(true);
+
+  useEffect(() => {
+    return () => {
+      mountedRef.current = false;
+      requestControllerRef.current?.abort();
+    };
+  }, []);
 
   const createQuote = useCallback(
     async (
@@ -53,13 +102,20 @@ export function useWithdrawQuote(): UseWithdrawQuoteResult {
     ): Promise<WithdrawQuoteResult | null> => {
       requestControllerRef.current?.abort();
 
-      const controller = new AbortController();
-      requestControllerRef.current = controller;
+      const controller =
+        new AbortController();
+
+      requestControllerRef.current =
+        controller;
 
       try {
-        setLoading(true);
-        setError(null);
-        setFieldErrors({});
+        if (mountedRef.current) {
+          setLoading(true);
+          setError(null);
+          setErrorCode(null);
+          setFieldErrors({});
+          setQuote(null);
+        }
 
         const response = await fetch(
           "/api/withdraw/quote",
@@ -70,26 +126,45 @@ export function useWithdrawQuote(): UseWithdrawQuoteResult {
             signal: controller.signal,
             headers: {
               Accept: "application/json",
-              "Content-Type": "application/json",
+              "Content-Type":
+                "application/json",
             },
             body: JSON.stringify({
               accountId: input.accountId,
               methodId: input.methodId,
+              destinationId:
+                input.destinationId ?? null,
               amount: input.amount,
-              currency: input.currency,
+              currency:
+                input.currency
+                  .trim()
+                  .toUpperCase(),
               destinationDetails:
-                input.destinationDetails ?? null,
+                input.destinationDetails ??
+                null,
             }),
           },
         );
 
         const payload = (await response
           .json()
-          .catch(() => null)) as QuoteApiResponse | null;
+          .catch(() => null)) as
+          | QuoteApiResponse
+          | null;
 
-        if (!response.ok || !payload?.success || !payload.quote) {
-          if (payload?.fieldErrors) {
-            setFieldErrors(payload.fieldErrors);
+        if (
+          !response.ok ||
+          !payload?.success ||
+          !payload.quote
+        ) {
+          if (mountedRef.current) {
+            setFieldErrors(
+              payload?.fieldErrors ?? {},
+            );
+
+            setErrorCode(
+              payload?.code ?? null,
+            );
           }
 
           throw new Error(
@@ -98,28 +173,45 @@ export function useWithdrawQuote(): UseWithdrawQuoteResult {
           );
         }
 
-        setQuote(payload.quote);
-        return payload.quote;
-      } catch (requestError) {
         if (
-          requestError instanceof DOMException &&
-          requestError.name === "AbortError"
+          !controller.signal.aborted &&
+          mountedRef.current
+        ) {
+          setQuote(payload.quote);
+          setError(null);
+          setErrorCode(null);
+          setFieldErrors({});
+        }
+
+        return payload.quote;
+      } catch (requestError: unknown) {
+        if (
+          isAbortError(requestError) ||
+          controller.signal.aborted
         ) {
           return null;
         }
 
-        setQuote(null);
-        setError(
-          requestError instanceof Error
-            ? requestError.message
-            : "The withdrawal quote could not be created.",
-        );
+        if (mountedRef.current) {
+          setQuote(null);
+
+          setError(
+            requestError instanceof Error
+              ? requestError.message
+              : "The withdrawal quote could not be created.",
+          );
+        }
 
         return null;
       } finally {
         if (
-          requestControllerRef.current === controller
+          requestControllerRef.current ===
+            controller &&
+          mountedRef.current
         ) {
+          requestControllerRef.current =
+            null;
+
           setLoading(false);
         }
       }
@@ -127,24 +219,34 @@ export function useWithdrawQuote(): UseWithdrawQuoteResult {
     [],
   );
 
-  const clearQuote = useCallback((): void => {
-    requestControllerRef.current?.abort();
-    setQuote(null);
-    setError(null);
-    setFieldErrors({});
-    setLoading(false);
-  }, []);
+  const clearQuote =
+    useCallback((): void => {
+      requestControllerRef.current?.abort();
+      requestControllerRef.current =
+        null;
+
+      setQuote(null);
+      setLoading(false);
+      setError(null);
+      setErrorCode(null);
+      setFieldErrors({});
+    }, []);
+
+  const clearError =
+    useCallback((): void => {
+      setError(null);
+      setErrorCode(null);
+      setFieldErrors({});
+    }, []);
 
   return {
     quote,
     loading,
     error,
+    errorCode,
     fieldErrors,
     createQuote,
     clearQuote,
-    clearError: () => {
-      setError(null);
-      setFieldErrors({});
-    },
+    clearError,
   };
 }

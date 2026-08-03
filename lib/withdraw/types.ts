@@ -1,17 +1,16 @@
 import type {
   AccountStatus,
   KycStatus,
-  LimitPeriod,
+  Prisma,
   RiskLevel,
   WithdrawalComplianceStatus,
   WithdrawalMethodType,
   WithdrawalStatus,
 } from "@prisma/client";
 
-export type MoneyValue = {
-  amount: string;
-  currency: string;
-};
+import type {
+  WithdrawalDestinationView,
+} from "@/lib/withdraw/destinations/types";
 
 export type WithdrawAccount = {
   id: string;
@@ -44,7 +43,9 @@ export type WithdrawMethod = {
   fixedFee: string;
   percentageFee: string;
   supportsInstantWithdrawal: boolean;
+  supportsRecurringWithdrawal: boolean;
   priority: number;
+  metadata: Record<string, unknown> | null;
 };
 
 export type WithdrawFeeBreakdown = {
@@ -88,6 +89,7 @@ export type WithdrawEligibilityContext = {
   amount: string;
   method: WithdrawMethod;
   limits: WithdrawLimitSnapshot;
+  destination?: WithdrawalDestinationView | null;
 };
 
 export type WithdrawEligibilityResult = {
@@ -96,10 +98,28 @@ export type WithdrawEligibilityResult = {
   requiresManualReview: boolean;
 };
 
+export type WithdrawSecurityContext = {
+  userId: string;
+  accountId: string;
+  amount: string;
+  currency: string;
+  methodType: WithdrawalMethodType;
+  ipAddress?: string | null;
+  userAgent?: string | null;
+};
+
+export type WithdrawSecurityAssessment = {
+  allowed: boolean;
+  riskScore: number;
+  requiresManualReview: boolean;
+  reasons: string[];
+};
+
 export type WithdrawQuoteInput = {
   userId: string;
   accountId: string;
   methodId: string;
+  destinationId?: string | null;
   amount: string;
   currency: string;
   destinationDetails?: Record<string, unknown> | null;
@@ -111,6 +131,7 @@ export type WithdrawQuoteResult = {
   expiresAt: string;
   account: WithdrawAccount;
   method: WithdrawMethod;
+  destination: WithdrawalDestinationView | null;
   calculation: WithdrawCalculation;
   limits: WithdrawLimitSnapshot;
   eligibility: WithdrawEligibilityResult;
@@ -120,6 +141,7 @@ export type ConfirmWithdrawInput = {
   userId: string;
   quoteToken: string;
   idempotencyKey: string;
+  destinationId?: string | null;
   termsAccepted: boolean;
   termsVersion?: string;
   destinationDetails?: Record<string, unknown> | null;
@@ -140,19 +162,31 @@ export type ConfirmWithdrawResult = {
   createdAt: string;
 };
 
-export type WithdrawalHistoryItem = ConfirmWithdrawResult & {
-  method: {
-    name: string;
-    type: WithdrawalMethodType;
-  };
-  account: {
-    displayName: string;
-    iban: string | null;
-  };
+export type WithdrawalHistoryItem = {
+  id: string;
+  publicId: string;
+  reference: string;
+  status: WithdrawalStatus;
+  complianceStatus: WithdrawalComplianceStatus;
+  amount: string;
+  currency: string;
+  fee: string;
+  processingTime: number | null;
+  createdAt: string;
   completedAt: string | null;
   cancelledAt: string | null;
   failedAt: string | null;
   failureReason: string | null;
+
+  method: {
+    name: string;
+    type: WithdrawalMethodType;
+  };
+
+  account: {
+    displayName: string;
+    iban: string | null;
+  };
 };
 
 export type WithdrawalHistoryResult = {
@@ -160,6 +194,12 @@ export type WithdrawalHistoryResult = {
   nextCursor: string | null;
 };
 
+/**
+ * Public and serializable representation of a withdrawal receipt.
+ *
+ * Sensitive destination information must never be included here.
+ * The IBAN must always be masked before creating this object.
+ */
 export type WithdrawalReceipt = {
   reference: string;
   status: WithdrawalStatus;
@@ -174,29 +214,6 @@ export type WithdrawalReceipt = {
   completedAt: string | null;
 };
 
-export type WithdrawLimitRule = {
-  period: LimitPeriod;
-  amount: string;
-  currency: string;
-};
-
-export type WithdrawSecurityContext = {
-  userId: string;
-  accountId: string;
-  amount: string;
-  currency: string;
-  methodType: WithdrawalMethodType;
-  ipAddress?: string | null;
-  userAgent?: string | null;
-};
-
-export type WithdrawSecurityAssessment = {
-  allowed: boolean;
-  riskScore: number;
-  requiresManualReview: boolean;
-  reasons: string[];
-};
-
 export type WithdrawErrorCode =
   | "USER_NOT_FOUND"
   | "ACCOUNT_NOT_FOUND"
@@ -204,6 +221,11 @@ export type WithdrawErrorCode =
   | "ACCOUNT_UNAVAILABLE"
   | "METHOD_NOT_FOUND"
   | "METHOD_UNAVAILABLE"
+  | "DESTINATION_NOT_FOUND"
+  | "DESTINATION_UNAVAILABLE"
+  | "DESTINATION_METHOD_MISMATCH"
+  | "DESTINATION_CURRENCY_MISMATCH"
+  | "DESTINATION_COUNTRY_MISMATCH"
   | "INVALID_AMOUNT"
   | "CURRENCY_MISMATCH"
   | "INSUFFICIENT_BALANCE"
@@ -229,9 +251,21 @@ export class WithdrawError extends Error {
     details?: Record<string, unknown>,
   ) {
     super(message);
+
     this.name = "WithdrawError";
     this.code = code;
     this.status = status;
     this.details = details;
+
+    Object.setPrototypeOf(
+      this,
+      WithdrawError.prototype,
+    );
   }
+}
+
+export function toInputJsonValue(
+  value: Record<string, unknown>,
+): Prisma.InputJsonValue {
+  return value as Prisma.InputJsonValue;
 }
