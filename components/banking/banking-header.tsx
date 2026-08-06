@@ -16,6 +16,7 @@ import {
   WalletCards,
   X,
 } from "lucide-react";
+import Image from "next/image";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import {
@@ -311,35 +312,21 @@ function NoveraLogo() {
       href="/dashboard"
       aria-label="Go to Novera Bank dashboard"
       className={[
-        "inline-flex shrink-0 items-center gap-2.5",
+        "inline-flex shrink-0 items-center",
         "rounded-xl",
         "focus-visible:outline-none",
         "focus-visible:ring-2",
         "focus-visible:ring-violet-500/35",
       ].join(" ")}
     >
-      <span className="relative flex size-10 shrink-0 items-center justify-center overflow-hidden rounded-[13px] bg-gradient-to-br from-violet-700 via-indigo-600 to-blue-500 text-white shadow-[0_8px_22px_rgba(79,70,229,0.25)]">
-        <ShieldCheck
-          aria-hidden="true"
-          className="size-5"
-          strokeWidth={2.2}
-        />
-
-        <span
-          aria-hidden="true"
-          className="absolute inset-x-1 bottom-1 h-px bg-white/25"
-        />
-      </span>
-
-      <span className="hidden leading-none min-[360px]:block">
-        <span className="block text-[17px] font-extrabold tracking-[-0.035em] text-slate-950">
-          NOVERA
-        </span>
-
-        <span className="mt-1 block text-[7px] font-bold uppercase tracking-[0.2em] text-slate-400">
-          Digital Bank
-        </span>
-      </span>
+      <Image
+        src="/logo.png"
+        alt="Novera Bank"
+        width={180}
+        height={44}
+        priority
+        className="h-11 w-auto object-contain"
+      />
     </Link>
   );
 }
@@ -888,7 +875,7 @@ function ProfileMenu({
       label: "Security",
       description:
         "Password and devices",
-      href: `${settingsHref}/security`,
+      href: "/security",
       icon: LockKeyhole,
     },
     {
@@ -1292,9 +1279,9 @@ export function BankingHeader({
   onMobileMenuClick,
   notificationsHref = "/notifications",
   settingsHref = "/settings",
-  profileHref = "/settings/profile",
+  profileHref = "/profile",
   kycHref = "/kyc",
-  supportHref = "/settings/help",
+  supportHref = "/support",
   logoutEndpoint = "/api/auth/logout",
   loginHref = "/login",
   actions,

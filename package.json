@@ -7,15 +7,11 @@
     "build": "next build",
     "start": "next start",
     "lint": "eslint",
-
     "create-super-admin": "tsx scripts/create-super-admin.ts",
-
     "provision:accounts": "tsx scripts/provision-existing-customer-accounts.ts",
-
     "seed:withdraw": "tsx scripts/seed-withdrawal-methods.ts",
     "seed:deposit-methods": "tsx scripts/seed-deposit-payment-methods.ts",
     "seed:deposit-exchange-rate": "tsx scripts/seed-eur-usdt-exchange-rate.ts",
-
     "seed:loan-products": "tsx scripts/seed-loan-products.ts",
     "seed:loan-rates": "tsx scripts/seed-loan-interest-rates.ts",
     "seed:loan-terms": "tsx scripts/seed-loan-terms.ts"
@@ -30,6 +26,7 @@
     "framer-motion": "^12.43.0",
     "lucide-react": "^1.27.0",
     "next": "16.2.12",
+    "pdf-lib": "^1.17.1",
     "prisma": "^6.19.0",
     "react": "19.2.4",
     "react-dom": "19.2.4",

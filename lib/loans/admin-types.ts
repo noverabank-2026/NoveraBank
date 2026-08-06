@@ -1,55 +1,87 @@
 import type {
   LoanApplicationStatus,
+  LoanStatus,
+  LoanType,
 } from "@prisma/client";
 
-export const ADMIN_LOAN_ACTIONS = [
-  "approve",
-  "fund",
-  "reject",
-  "cancel",
-  "request-info",
-] as const;
-
 export type AdminLoanAction =
-  (typeof ADMIN_LOAN_ACTIONS)[number];
+  | "APPROVE"
+  | "REJECT"
+  | "REQUEST_INFORMATION"
+  | "FUND";
 
-export const ADMIN_LOAN_STATUS = [
-  "PENDING",
-  "WAITING_DOCUMENTS",
-  "APPROVED",
-  "FUNDED",
-  "REJECTED",
-  "CANCELLED",
-] as const;
+export type AdminLoanActionInput =
+  | {
+      action: "APPROVE";
+      approvedAmount: string;
+      annualInterestRate: string;
+      termMonths: number;
+      reason?: string;
+    }
+  | {
+      action: "REJECT";
+      reason: string;
+      rejectionCode?: string;
+    }
+  | {
+      action: "REQUEST_INFORMATION";
+      message: string;
+    }
+  | {
+      action: "FUND";
+      accountId?: string;
+      idempotencyKey: string;
+    };
 
-export type AdminLoanStatus =
-  (typeof ADMIN_LOAN_STATUS)[number];
+export type AdminLoanActor = {
+  id: string;
+  firstName?: string;
+  lastName?: string;
+  email?: string;
+};
 
-export type LoanActionRequest = Readonly<{
-  loanId: string;
-  action: AdminLoanAction;
-  message?: string;
-}>;
+export type AdminLoanActionContext = {
+  applicationId: string;
+  actor: AdminLoanActor;
+  input: AdminLoanActionInput;
+};
 
-export type LoanActionResult =
-  Readonly<{
-    success: boolean;
-    status: LoanApplicationStatus;
-    message: string;
-  }>;
+export type AdminLoanActionResult = {
+  applicationId: string;
+  publicId: string;
+  applicationStatus: LoanApplicationStatus;
+  loanId: string | null;
+  loanNumber: string | null;
+  loanStatus: LoanStatus | null;
+  transactionId: string | null;
+  transactionReference: string | null;
+  message: string;
+};
 
-export type LoanHistoryEntry =
-  Readonly<{
-    status: LoanApplicationStatus;
-    title: string;
-    description: string;
-    createdAt: Date;
-    createdBy: string;
-  }>;
+export type LoanHistoryEvent = {
+  id: string;
+  applicationId: string;
+  decision: string;
+  decidedById: string | null;
+  riskScore: number | null;
+  creditScore: number | null;
+  approvedAmount: string | null;
+  interestRate: string | null;
+  termMonths: number | null;
+  reason: string | null;
+  decisionData: unknown;
+  createdAt: string;
+};
 
-export type LoanFundingResult =
-  Readonly<{
-    transactionId: string;
-    accountId: string;
-    balanceAfter: string;
-  }>;
+export type FundableLoanApplication = {
+  id: string;
+  publicId: string;
+  userId: string;
+  type: LoanType;
+  status: LoanApplicationStatus;
+  currency: string;
+  approvedAmount: string;
+  approvedInterestRate: string;
+  approvedTermMonths: number;
+  approvedAt: string | null;
+};

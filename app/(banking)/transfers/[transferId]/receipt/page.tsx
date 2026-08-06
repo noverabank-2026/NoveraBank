@@ -25,7 +25,7 @@ import {
 export const metadata: Metadata = {
   title: "Transfer Receipt | Novera Bank",
   description:
-    "View your Novera Bank transfer receipt.",
+    "View and download your Novera Bank transfer receipt.",
 };
 
 export const runtime = "nodejs";
@@ -38,17 +38,27 @@ type TransferReceiptPageProps = Readonly<{
   }>;
 }>;
 
-function fullName(user: {
+type ReceiptUser = {
   firstName: string;
   middleName: string | null;
   lastName: string;
-}): string {
+};
+
+function fullName(
+  user: ReceiptUser,
+): string {
   return [
     user.firstName,
     user.middleName,
     user.lastName,
   ]
-    .filter(Boolean)
+    .filter(
+      (
+        value,
+      ): value is string =>
+        typeof value === "string" &&
+        value.trim().length > 0,
+    )
     .join(" ");
 }
 
@@ -75,8 +85,11 @@ function ReceiptRow({
 export default async function TransferReceiptPage({
   params,
 }: TransferReceiptPageProps) {
-  const user = await requireKycUser();
-  const resolvedParams = await params;
+  const authenticatedUser =
+    await requireKycUser();
+
+  const resolvedParams =
+    await params;
 
   const parsedTransferId =
     transferIdSchema.safeParse(
@@ -89,15 +102,12 @@ export default async function TransferReceiptPage({
 
   const transfer =
     await getTransferByIdForUser(
-      user.id,
+      authenticatedUser.id,
       parsedTransferId.data,
     );
 
-  if (!transfer) {
-    notFound();
-  }
-
   if (
+    !transfer ||
     !transfer.fromAccount ||
     !transfer.toAccount ||
     !transfer.transaction
@@ -127,15 +137,22 @@ export default async function TransferReceiptPage({
       transfer.toAccount.accountNumber,
     );
 
-  const formattedAmount = formatMoney(
-    transfer.amount.toString(),
-    transfer.currency,
-  );
+  const formattedAmount =
+    formatMoney(
+      transfer.amount.toString(),
+      transfer.currency,
+    );
 
-  const formattedFee = formatMoney(
-    transfer.feeAmount.toString(),
-    transfer.currency,
-  );
+  const formattedFee =
+    formatMoney(
+      transfer.feeAmount.toString(),
+      transfer.currency,
+    );
+
+  const receiptDownloadUrl =
+    `/api/banking/transfers/${encodeURIComponent(
+      transfer.id,
+    )}/receipt`;
 
   return (
     <main className="min-h-screen bg-slate-100 pb-28">
@@ -226,18 +243,16 @@ export default async function TransferReceiptPage({
               />
             </dl>
 
-            <button
-              type="button"
-              disabled
-              className="mt-6 inline-flex min-h-12 w-full cursor-not-allowed items-center justify-center gap-2 rounded-2xl bg-slate-100 px-5 text-sm font-bold text-slate-400"
-              title="PDF download will be enabled when receipt generation is connected."
+            <a
+              href={receiptDownloadUrl}
+              className="mt-6 inline-flex min-h-12 w-full items-center justify-center gap-2 rounded-2xl bg-gradient-to-r from-blue-600 to-violet-600 px-5 text-sm font-bold text-white shadow-sm transition hover:brightness-105 focus:outline-none focus-visible:ring-4 focus-visible:ring-violet-200"
             >
               <Download
                 className="size-4"
                 aria-hidden="true"
               />
               Download PDF
-            </button>
+            </a>
 
             <p className="mt-4 text-center text-xs leading-5 text-slate-400">
               This receipt confirms the transfer information recorded by Novera Bank.

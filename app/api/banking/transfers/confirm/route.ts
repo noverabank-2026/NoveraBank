@@ -17,6 +17,12 @@ export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 export const revalidate = 0;
 
+type TransferConfirmationRequestBody = {
+  quoteToken?: unknown;
+  confirmationCode?: unknown;
+  idempotencyKey?: unknown;
+};
+
 function getClientIp(
   request: Request,
 ): string | null {
@@ -26,54 +32,73 @@ function getClientIp(
     );
 
   if (forwardedFor) {
-    return (
+    const firstAddress =
       forwardedFor
         .split(",")[0]
-        ?.trim() ?? null
-    );
+        ?.trim();
+
+    if (firstAddress) {
+      return firstAddress;
+    }
   }
 
-  return (
-    request.headers.get("x-real-ip") ??
-    null
-  );
+  const realIp =
+    request.headers
+      .get("x-real-ip")
+      ?.trim();
+
+  return realIp || null;
+}
+
+function getIdempotencyKey({
+  request,
+  body,
+}: {
+  request: Request;
+  body: TransferConfirmationRequestBody | null;
+}): unknown {
+  const headerValue =
+    request.headers
+      .get("idempotency-key")
+      ?.trim();
+
+  if (headerValue) {
+    return headerValue;
+  }
+
+  return body?.idempotencyKey;
 }
 
 export async function POST(
   request: Request,
 ): Promise<Response> {
   try {
-    const user = await requireKycUser();
+    const authenticatedUser =
+      await requireKycUser();
 
-    const body = await request
+    const rawBody = await request
       .json()
       .catch(() => null);
 
-    const headerIdempotencyKey =
-      request.headers
-        .get("idempotency-key")
-        ?.trim();
+    const body =
+      typeof rawBody === "object" &&
+      rawBody !== null &&
+      !Array.isArray(rawBody)
+        ? (rawBody as TransferConfirmationRequestBody)
+        : null;
 
     const parsedBody =
-      transferConfirmationSchema.safeParse(
-        {
-          ...(typeof body === "object" &&
-          body !== null
-            ? body
-            : {}),
-          idempotencyKey:
-            headerIdempotencyKey ||
-            (typeof body === "object" &&
-            body !== null &&
-            "idempotencyKey" in body
-              ? (
-                  body as {
-                    idempotencyKey?: unknown;
-                  }
-                ).idempotencyKey
-              : undefined),
-        },
-      );
+      transferConfirmationSchema.safeParse({
+        quoteToken:
+          body?.quoteToken,
+        confirmationCode:
+          body?.confirmationCode,
+        idempotencyKey:
+          getIdempotencyKey({
+            request,
+            body,
+          }),
+      });
 
     if (!parsedBody.success) {
       return createKycJsonResponse(
@@ -93,7 +118,8 @@ export async function POST(
 
     const transfer =
       await confirmTransfer({
-        userId: user.id,
+        userId:
+          authenticatedUser.id,
         quoteToken:
           parsedBody.data.quoteToken,
         idempotencyKey:
@@ -105,15 +131,23 @@ export async function POST(
         ipAddress:
           getClientIp(request),
         userAgent:
-          request.headers.get(
-            "user-agent",
-          ),
+          request.headers
+            .get("user-agent")
+            ?.trim() ||
+          null,
       });
 
-    return createKycJsonResponse({
-      success: true,
-      transfer,
-    });
+    return createKycJsonResponse(
+      {
+        success: true,
+        code:
+          "TRANSFER_COMPLETED",
+        message:
+          "The transfer was completed successfully.",
+        transfer,
+      },
+      200,
+    );
   } catch (error) {
     if (
       error instanceof
@@ -134,6 +168,8 @@ export async function POST(
       error,
     );
 
-    return handleKycRouteError(error);
+    return handleKycRouteError(
+      error,
+    );
   }
 }

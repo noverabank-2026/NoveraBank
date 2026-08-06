@@ -73,16 +73,22 @@ model User {
   userLimits                UserLimit[]
   webhookEndpoints          WebhookEndpoint[]
 
-  withdrawals            Withdrawal[]
-  wallets                Wallet[]
-  withdrawalLimits       WithdrawalLimit[]
-  deposits               Deposit[]
-  fraudEvents            FraudEvent[]            @relation("FraudEventUser")
-  complianceAssessments  ComplianceAssessment[]  @relation("ComplianceAssessmentUser")
-  emailTracking          EmailTracking[]
-  providerCredentials    ProviderCredential[]    @relation("ProviderCredentialUpdater")
-  adminMetricSnapshots   AdminMetricSnapshot[]   @relation("AdminMetricSnapshotCreator")
-  withdrawalDestinations WithdrawalDestination[]
+  withdrawals               Withdrawal[]
+  wallets                   Wallet[]
+  withdrawalLimits          WithdrawalLimit[]
+  deposits                  Deposit[]
+  fraudEvents               FraudEvent[]               @relation("FraudEventUser")
+  complianceAssessments     ComplianceAssessment[]     @relation("ComplianceAssessmentUser")
+  emailTracking             EmailTracking[]
+  providerCredentials       ProviderCredential[]       @relation("ProviderCredentialUpdater")
+  adminMetricSnapshots      AdminMetricSnapshot[]      @relation("AdminMetricSnapshotCreator")
+  withdrawalDestinations    WithdrawalDestination[]
+  transferConfirmationCodes TransferConfirmationCode[]
+  profileAuditLogs          ProfileAuditLog[]
+  phoneVerificationCodes    PhoneVerificationCode[]
+  emailChangeRequests       EmailChangeRequest[]
+  supportAuditLogs          SupportAuditLog[]
+  supportNotifications      SupportNotification[]
 
   @@index([status])
   @@index([role])
@@ -92,25 +98,46 @@ model User {
 }
 
 model CustomerProfile {
-  id                   String    @id @default(cuid())
-  userId               String    @unique
-  dateOfBirth          DateTime  @db.Date
-  nationalityCode      String    @db.Char(2)
-  residenceCountryCode String    @db.Char(2)
-  city                 String?   @db.VarChar(120)
-  postalCode           String?   @db.VarChar(32)
-  occupation           String?   @db.VarChar(120)
-  employerName         String?   @db.VarChar(160)
-  annualIncome         Decimal?  @db.Decimal(20, 2)
-  incomeCurrency       String?   @db.Char(3)
-  sourceOfFunds        String?   @db.VarChar(255)
-  taxResidenceCountry  String?   @db.Char(2)
-  taxIdentificationNo  String?   @db.VarChar(128)
-  riskLevel            RiskLevel @default(LOW)
-  avatarPath           String?   @db.VarChar(512)
-  createdAt            DateTime  @default(now())
-  updatedAt            DateTime  @updatedAt
-  user                 User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  id     String @id @default(cuid())
+  userId String @unique
+
+  dateOfBirth DateTime @db.Date
+
+  nationalityCode      String @db.Char(2)
+  residenceCountryCode String @db.Char(2)
+
+  avatarUrl String?
+
+  // Address
+  streetAddress String? @db.VarChar(255)
+  addressLine2  String? @db.VarChar(255)
+  city          String? @db.VarChar(120)
+  state         String? @db.VarChar(120)
+  postalCode    String? @db.VarChar(32)
+
+  // Personal
+  occupation   String? @db.VarChar(120)
+  employerName String? @db.VarChar(160)
+
+  annualIncome   Decimal? @db.Decimal(20, 2)
+  incomeCurrency String?  @db.Char(3)
+
+  sourceOfFunds String? @db.VarChar(255)
+
+  taxResidenceCountry String? @db.Char(2)
+  taxIdentificationNo String? @db.VarChar(128)
+
+  riskLevel RiskLevel @default(LOW)
+
+  avatarPath String? @db.VarChar(512)
+
+  preferredLanguage String @default("en") @db.VarChar(10)
+  timezone          String @default("Europe/Berlin") @db.VarChar(80)
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
 
   @@index([nationalityCode])
   @@index([residenceCountryCode])
@@ -2798,9 +2825,144 @@ model WithdrawalDestination {
   createdAt DateTime  @default(now())
   updatedAt DateTime  @updatedAt
   deletedAt DateTime?
-
-  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+  user      User      @relation(fields: [userId], references: [id])
 
   @@index([userId, methodType, isActive])
   @@index([normalizedIban])
+}
+
+model TransferConfirmationCode {
+  id         String    @id @default(cuid())
+  userId     String
+  quoteId    String    @unique
+  codeHash   String
+  attempts   Int       @default(0)
+  expiresAt  DateTime
+  consumedAt DateTime?
+  createdAt  DateTime  @default(now())
+  updatedAt  DateTime  @updatedAt
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@index([expiresAt])
+}
+
+enum Gender {
+  MALE
+  FEMALE
+  OTHER
+  PREFER_NOT_TO_SAY
+}
+
+model ProfileAuditLog {
+  id String @id @default(cuid())
+
+  userId String
+  user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  action ProfileAuditAction
+
+  field String
+
+  oldValue String?
+  newValue String?
+
+  ipAddress String?
+  userAgent String?
+
+  createdAt DateTime @default(now())
+
+  @@index([userId])
+  @@index([createdAt])
+}
+
+enum ProfileAuditAction {
+  CONTACT_UPDATED
+  ADDRESS_UPDATED
+  PASSWORD_CHANGED
+  EMAIL_VERIFIED
+  PHONE_VERIFIED
+}
+
+model PhoneVerificationCode {
+  id String @id @default(cuid())
+
+  userId String
+  user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  phone String
+
+  codeHash String
+
+  expiresAt DateTime
+
+  attempts Int @default(0)
+
+  verifiedAt DateTime?
+
+  createdAt DateTime @default(now())
+
+  @@index([userId])
+}
+
+model EmailChangeRequest {
+  id String @id @default(cuid())
+
+  userId String
+  user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  newEmail String
+
+  codeHash String
+
+  expiresAt DateTime
+
+  verifiedAt DateTime?
+
+  createdAt DateTime @default(now())
+
+  @@index([userId])
+}
+
+model SupportAuditLog {
+  id            String   @id @default(cuid())
+  userId        String
+  ticketId      String?
+  chatSessionId String?
+  action        String
+  metadata      Json?
+  ipAddress     String?
+  userAgent     String?
+  createdAt     DateTime @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@index([ticketId])
+  @@index([chatSessionId])
+  @@index([createdAt])
+}
+
+model SupportNotification {
+  id            String  @id @default(cuid())
+  userId        String
+  ticketId      String?
+  chatSessionId String?
+
+  type    String @db.VarChar(50)
+  title   String @db.VarChar(160)
+  message String @db.VarChar(1000)
+
+  readAt    DateTime?
+  createdAt DateTime  @default(now())
+  updatedAt DateTime  @updatedAt
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@index([ticketId])
+  @@index([chatSessionId])
+  @@index([userId, readAt])
+  @@index([createdAt])
 }

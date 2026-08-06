@@ -279,27 +279,34 @@ export async function getRawSessionToken(
   const cookieName =
     getSessionCookieName();
 
+  /*
+   * API route handlers should pass their NextRequest so the
+   * session cookie is read directly from the incoming request.
+   */
   if (request) {
     const requestToken =
-      request.cookies.get(
-        cookieName,
-      )?.value;
+      normalizeSessionToken(
+        request.cookies.get(
+          cookieName,
+        )?.value,
+      );
 
-    return normalizeSessionToken(
-      requestToken,
-    );
+    if (requestToken) {
+      return requestToken;
+    }
   }
 
+  /*
+   * Fallback for Server Components, layouts, server actions,
+   * and route handlers that do not pass a NextRequest.
+   */
   const cookieStore =
     await cookies();
 
-  const cookieToken =
+  return normalizeSessionToken(
     cookieStore.get(
       cookieName,
-    )?.value;
-
-  return normalizeSessionToken(
-    cookieToken,
+    )?.value,
   );
 }
 

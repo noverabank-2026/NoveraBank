@@ -412,11 +412,11 @@ function ProfileMenuLink({
 
 export function ProfileMenu({
   user,
-  profileHref = "/settings/profile",
+  profileHref = "/profile",
   settingsHref = "/settings",
-  securityHref = "/settings/security",
+  securityHref = "/security",
   kycHref = "/kyc",
-  supportHref = "/settings/help",
+  supportHref = "/support",
   logoutEndpoint = "/api/auth/logout",
   loginHref = "/login",
   onLogout,

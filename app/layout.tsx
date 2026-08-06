@@ -1,6 +1,14 @@
-import type { Metadata, Viewport } from "next";
-import { Geist, Geist_Mono } from "next/font/google";
+import type {
+  Metadata,
+  Viewport,
+} from "next";
+import {
+  Geist,
+  Geist_Mono,
+} from "next/font/google";
 import type { ReactNode } from "react";
+
+import PwaRegister from "@/components/pwa/pwa-register";
 
 import "./globals.css";
 
@@ -16,10 +24,12 @@ const geistMono = Geist_Mono({
   display: "swap",
 });
 
+const APP_URL =
+  process.env.NEXT_PUBLIC_APP_URL ??
+  "http://localhost:3000";
+
 export const metadata: Metadata = {
-  metadataBase: new URL(
-    process.env.NEXT_PUBLIC_APP_URL ?? "http://localhost:3000",
-  ),
+  metadataBase: new URL(APP_URL),
 
   title: {
     default: "Novera Bank",
@@ -30,6 +40,8 @@ export const metadata: Metadata = {
     "Premium digital banking for secure accounts, international transfers, cards, payments, withdrawals and loans.",
 
   applicationName: "Novera Bank",
+
+  manifest: "/manifest.webmanifest",
 
   authors: [
     {
@@ -63,9 +75,38 @@ export const metadata: Metadata = {
         url: "/favicon.png",
         type: "image/png",
       },
+      {
+        url: "/icon-192.png",
+        sizes: "192x192",
+        type: "image/png",
+      },
+      {
+        url: "/icon-512.png",
+        sizes: "512x512",
+        type: "image/png",
+      },
     ],
-    shortcut: "/favicon.png",
-    apple: "/favicon.png",
+
+    shortcut: [
+      {
+        url: "/favicon.png",
+        type: "image/png",
+      },
+    ],
+
+    apple: [
+      {
+        url: "/apple-touch-icon.png",
+        sizes: "180x180",
+        type: "image/png",
+      },
+    ],
+  },
+
+  appleWebApp: {
+    capable: true,
+    title: "Novera Bank",
+    statusBarStyle: "black-translucent",
   },
 
   openGraph: {
@@ -98,6 +139,15 @@ export const metadata: Metadata = {
     index: true,
     follow: true,
   },
+
+  other: {
+    "mobile-web-app-capable": "yes",
+    "apple-mobile-web-app-capable": "yes",
+    "apple-mobile-web-app-title":
+      "Novera Bank",
+    "apple-mobile-web-app-status-bar-style":
+      "black-translucent",
+  },
 };
 
 export const viewport: Viewport = {
@@ -123,6 +173,8 @@ export default function RootLayout({
       suppressHydrationWarning
     >
       <body className="min-h-full bg-[#f7f8fb] font-sans text-slate-950 antialiased">
+        <PwaRegister />
+
         {children}
       </body>
     </html>

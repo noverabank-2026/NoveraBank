@@ -1,170 +1,87 @@
 import { z } from "zod";
 
-import {
-  ADMIN_LOAN_ACTIONS,
-} from "@/lib/loans/admin-types";
-
-export const loanIdSchema = z
-  .string()
-  .trim()
-  .min(1, "Loan ID is required.");
-
 export const adminLoanActionSchema =
-  z.enum(ADMIN_LOAN_ACTIONS);
+  z.discriminatedUnion("action", [
+    z.object({
+      action: z.literal("APPROVE"),
+      approvedAmount: z
+        .union([z.string(), z.number()])
+        .transform((value) => String(value).trim())
+        .refine(
+          (value) =>
+            /^\d+(\.\d{1,8})?$/.test(value) &&
+            Number(value) > 0,
+          "Enter a valid approved amount.",
+        ),
+      annualInterestRate: z
+        .union([z.string(), z.number()])
+        .transform((value) => String(value).trim())
+        .refine(
+          (value) =>
+            /^\d+(\.\d{1,8})?$/.test(value) &&
+            Number(value) >= 0 &&
+            Number(value) <= 100,
+          "Enter a valid annual interest rate.",
+        ),
+      termMonths: z.coerce
+        .number()
+        .int()
+        .min(1)
+        .max(360),
+      reason: z
+        .string()
+        .trim()
+        .max(2_000)
+        .optional(),
+    }),
 
-export const adminMessageSchema =
-  z
-    .string()
-    .trim()
-    .max(
-      2000,
-      "Message is too long.",
-    )
-    .optional()
-    .or(z.literal(""));
+    z.object({
+      action: z.literal("REJECT"),
+      reason: z
+        .string()
+        .trim()
+        .min(3)
+        .max(2_000),
+      rejectionCode: z
+        .string()
+        .trim()
+        .min(2)
+        .max(80)
+        .optional(),
+    }),
 
-export const loanAdminActionSchema =
-  z
-    .object({
-      loanId:
-        loanIdSchema,
-
-      action:
-        adminLoanActionSchema,
-
-      message:
-        adminMessageSchema,
-    })
-    .superRefine(
-      (
-        value,
-        context,
-      ) => {
-        const message =
-          value.message?.trim() ??
-          "";
-
-        switch (
-          value.action
-        ) {
-          case "reject":
-          case "cancel":
-          case "request-info":
-            if (
-              message.length ===
-              0
-            ) {
-              context.addIssue({
-                code:
-                  z.ZodIssueCode.custom,
-                path: [
-                  "message",
-                ],
-                message:
-                  "A message is required for this action.",
-              });
-            }
-
-            break;
-
-          default:
-            break;
-        }
-      },
-    );
-
-export const loanApproveSchema =
-  z.object({
-    loanId:
-      loanIdSchema,
-  });
-
-export const loanFundSchema =
-  z.object({
-    loanId:
-      loanIdSchema,
-  });
-
-export const loanRejectSchema =
-  z.object({
-    loanId:
-      loanIdSchema,
-
-    message: z
-      .string()
-      .trim()
-      .min(
-        5,
-        "Please provide the rejection reason.",
-      )
-      .max(
-        2000,
-        "Message is too long.",
+    z.object({
+      action: z.literal(
+        "REQUEST_INFORMATION",
       ),
-  });
+      message: z
+        .string()
+        .trim()
+        .min(3)
+        .max(4_000),
+    }),
 
-export const loanCancelSchema =
-  z.object({
-    loanId:
-      loanIdSchema,
+    z.object({
+      action: z.literal("FUND"),
+      accountId: z
+        .string()
+        .trim()
+        .min(1)
+        .optional(),
+      idempotencyKey: z
+        .string()
+        .trim()
+        .min(16)
+        .max(160),
+    }),
+  ]);
 
-    message: z
-      .string()
-      .trim()
-      .min(
-        5,
-        "Please provide the cancellation reason.",
-      )
-      .max(
-        2000,
-        "Message is too long.",
-      ),
-  });
+export type AdminLoanActionValues = z.infer<
+  typeof adminLoanActionSchema
+>;
 
-export const loanRequestInformationSchema =
-  z.object({
-    loanId:
-      loanIdSchema,
-
-    message: z
-      .string()
-      .trim()
-      .min(
-        5,
-        "Please specify the requested information.",
-      )
-      .max(
-        2000,
-        "Message is too long.",
-      ),
-  });
-
-export type LoanAdminActionInput =
-  z.infer<
-    typeof loanAdminActionSchema
-  >;
-
-export type LoanApproveInput =
-  z.infer<
-    typeof loanApproveSchema
-  >;
-
-export type LoanFundInput =
-  z.infer<
-    typeof loanFundSchema
-  >;
-
-export type LoanRejectInput =
-  z.infer<
-    typeof loanRejectSchema
-  >;
-
-export type LoanCancelInput =
-  z.infer<
-    typeof loanCancelSchema
-  >;
-
-export type LoanRequestInformationInput =
-  z.infer<
-    typeof loanRequestInformationSchema
-  >;
+export function parseAdminLoanAction(
+  input: unknown,
+): AdminLoanActionValues {
+  return adminLoanActionSchema.parse(input);
+}

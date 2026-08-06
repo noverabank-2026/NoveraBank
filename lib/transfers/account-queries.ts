@@ -1,4 +1,5 @@
 import type { Prisma } from "@prisma/client";
+
 import { prisma } from "@/lib/prisma";
 
 export const transferAccountSelect = {
@@ -8,6 +9,7 @@ export const transferAccountSelect = {
   ledgerAccountId: true,
   accountNumber: true,
   iban: true,
+  normalizedIban: true,
   bic: true,
   status: true,
   currency: true,
@@ -27,60 +29,126 @@ export const transferAccountSelect = {
       email: true,
       phone: true,
       status: true,
-      kycCase: { select: { status: true } },
+      kycCase: {
+        select: {
+          status: true,
+        },
+      },
     },
   },
 } satisfies Prisma.AccountSelect;
 
-export type TransferAccountRecord = Prisma.AccountGetPayload<{
-  select: typeof transferAccountSelect;
-}>;
+export type TransferAccountRecord =
+  Prisma.AccountGetPayload<{
+    select: typeof transferAccountSelect;
+  }>;
 
-export function getEligibleSourceAccounts(userId: string) {
+function normalizeIban(value: string): string {
+  return value.replace(/\s+/g, "").toUpperCase();
+}
+
+function isUuid(value: string): boolean {
+  return /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(
+    value,
+  );
+}
+
+function buildAccountIdentifierWhere(
+  accountId: string,
+): Prisma.AccountWhereInput {
+  const normalizedAccountId = accountId.trim();
+
+  if (isUuid(normalizedAccountId)) {
+    return {
+      OR: [
+        {
+          id: normalizedAccountId,
+        },
+        {
+          publicId: normalizedAccountId,
+        },
+      ],
+    };
+  }
+
+  return {
+    id: normalizedAccountId,
+  };
+}
+
+const eligibleAccountWhere = {
+  status: "ACTIVE",
+  frozenAt: null,
+  closedAt: null,
+  user: {
+    is: {
+      status: "ACTIVE",
+      deletedAt: null,
+      kycCase: {
+        is: {
+          status: "VERIFIED",
+        },
+      },
+    },
+  },
+} satisfies Prisma.AccountWhereInput;
+
+export function getEligibleSourceAccounts(
+  userId: string,
+) {
   return prisma.account.findMany({
     where: {
       userId,
-      status: "ACTIVE",
-      frozenAt: null,
-      closedAt: null,
-      user: { status: "ACTIVE", kycCase: { status: "VERIFIED" } },
+      ...eligibleAccountWhere,
     },
-    orderBy: { createdAt: "asc" },
+    orderBy: {
+      createdAt: "asc",
+    },
     select: transferAccountSelect,
   });
 }
 
-export function getOwnedSourceAccount(userId: string, accountId: string) {
+export function getOwnedSourceAccount(
+  userId: string,
+  accountId: string,
+) {
   return prisma.account.findFirst({
     where: {
       userId,
-      OR: [{ id: accountId }, { publicId: accountId }],
+      ...buildAccountIdentifierWhere(
+        accountId,
+      ),
     },
     select: transferAccountSelect,
   });
 }
 
-export function getRecipientAccount(accountId: string) {
+export function getRecipientAccount(
+  accountId: string,
+) {
   return prisma.account.findFirst({
     where: {
-      OR: [{ id: accountId }, { publicId: accountId }],
-      status: "ACTIVE",
-      frozenAt: null,
-      closedAt: null,
-      user: { status: "ACTIVE", kycCase: { status: "VERIFIED" } },
+      ...buildAccountIdentifierWhere(
+        accountId,
+      ),
+      ...eligibleAccountWhere,
     },
     select: transferAccountSelect,
   });
 }
 
-export function getRecipientAccountByIban(normalizedIban: string) {
+export function getRecipientAccountByIban(
+  iban: string,
+) {
+  const normalizedIban =
+    normalizeIban(iban);
+
   return prisma.account.findFirst({
     where: {
-      iban: { equals: normalizedIban, mode: "insensitive" },
-      status: "ACTIVE",
-      frozenAt: null,
-      closedAt: null,
-      user: { status: "ACTIVE", kycCase: { status: "VERIFIED" } },
+      normalizedIban: {
+        equals: normalizedIban,
+      },
+      ...eligibleAccountWhere,
     },
     select: transferAccountSelect,
   });
