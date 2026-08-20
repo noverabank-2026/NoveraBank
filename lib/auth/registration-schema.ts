@@ -7,19 +7,30 @@ import {
   normalizeInternationalPhoneNumber,
 } from "@/lib/auth/countries";
 
+/* =========================================================
+ * VALIDATION PATTERNS
+ * ======================================================= */
+
 const NAME_PATTERN = /^[\p{L}\p{M}' -]+$/u;
 const CITY_PATTERN = /^[\p{L}\p{M}\d.' -]+$/u;
 const PHONE_INPUT_PATTERN = /^[+\d\s().-]+$/;
 
 const PASSWORD_UPPERCASE_PATTERN = /[A-Z]/;
 const PASSWORD_NUMBER_PATTERN = /\d/;
-const PASSWORD_SPECIAL_CHARACTER_PATTERN =
-  /[^A-Za-z0-9]/;
+const PASSWORD_SPECIAL_CHARACTER_PATTERN = /[^A-Za-z0-9]/;
 
 const E164_PHONE_PATTERN = /^\+[1-9]\d{6,14}$/;
 
+/* =========================================================
+ * PASSWORD CONFIGURATION
+ * ======================================================= */
+
 export const PASSWORD_MIN_LENGTH = 8;
 export const PASSWORD_MAX_LENGTH = 128;
+
+/* =========================================================
+ * NORMALIZATION HELPERS
+ * ======================================================= */
 
 function normalizeCountryCode(value: string): string {
   return value.trim().toUpperCase();
@@ -36,6 +47,30 @@ function normalizePostalCode(value: string): string {
 function normalizeText(value: string): string {
   return value.trim().replace(/\s+/g, " ");
 }
+
+/* =========================================================
+ * COUNTRY HELPERS
+ * ======================================================= */
+
+function isSupportedCountry(countryCode: string): boolean {
+  return Boolean(
+    getCountryByCode(normalizeCountryCode(countryCode)),
+  );
+}
+
+function countryRequiresPostalCode(
+  countryCode: string,
+): boolean {
+  const country = getCountryByCode(
+    normalizeCountryCode(countryCode),
+  );
+
+  return Boolean(country?.postalCodePattern);
+}
+
+/* =========================================================
+ * PHONE HELPERS
+ * ======================================================= */
 
 function safelyNormalizePhoneNumber(
   countryCode: string,
@@ -92,6 +127,10 @@ function safelyValidatePhoneNumber(
   }
 }
 
+/* =========================================================
+ * POSTAL CODE HELPERS
+ * ======================================================= */
+
 function safelyValidatePostalCode(
   countryCode: string,
   postalCode: string,
@@ -104,15 +143,37 @@ function safelyValidatePostalCode(
     return false;
   }
 
+  const normalizedPostalCode =
+    normalizePostalCode(postalCode);
+
+  /*
+   * Some supported countries do not use a mandatory
+   * nationwide postal-code format.
+   */
+  if (!country.postalCodePattern) {
+    return (
+      normalizedPostalCode.length === 0 ||
+      normalizedPostalCode.length >= 2
+    );
+  }
+
+  if (!normalizedPostalCode) {
+    return false;
+  }
+
   try {
     return isValidPostalCodeForCountry(
       country,
-      normalizePostalCode(postalCode),
+      normalizedPostalCode,
     );
   } catch {
     return false;
   }
 }
+
+/* =========================================================
+ * BASE REGISTRATION SCHEMA
+ * ======================================================= */
 
 const registrationBaseSchema = z.object({
   firstName: z
@@ -154,9 +215,15 @@ const registrationBaseSchema = z.object({
     .trim()
     .transform(normalizeCountryCode)
     .refine(
-      (value) => value.length === 2,
-      "Please select a valid country.",
-    ),
+      (value) => /^[A-Z]{2}$/.test(value),
+      {
+        message: "Please select a valid country.",
+      },
+    )
+    .refine(isSupportedCountry, {
+      message:
+        "This country is not currently supported by Novera Bank.",
+    }),
 
   phone: z
     .string()
@@ -202,7 +269,6 @@ const registrationBaseSchema = z.object({
   postalCode: z
     .string()
     .trim()
-    .min(1, "Postal code is required.")
     .max(
       20,
       "Postal code must contain no more than 20 characters.",
@@ -250,6 +316,10 @@ const registrationBaseSchema = z.object({
   }),
 });
 
+/* =========================================================
+ * COMPLETE REGISTRATION SCHEMA
+ * ======================================================= */
+
 export const registrationSchema =
   registrationBaseSchema.superRefine(
     (data, context) => {
@@ -276,7 +346,9 @@ export const registrationSchema =
 
       if (
         !normalizedPhone ||
-        !E164_PHONE_PATTERN.test(normalizedPhone) ||
+        !E164_PHONE_PATTERN.test(
+          normalizedPhone,
+        ) ||
         !safelyValidatePhoneNumber(
           country.code,
           normalizedPhone,
@@ -289,10 +361,30 @@ export const registrationSchema =
         });
       }
 
+      const normalizedPostalCode =
+        normalizePostalCode(
+          data.postalCode,
+        );
+
+      if (
+        countryRequiresPostalCode(
+          country.code,
+        ) &&
+        !normalizedPostalCode
+      ) {
+        context.addIssue({
+          code: "custom",
+          path: ["postalCode"],
+          message: `Postal code is required for ${country.name}.`,
+        });
+
+        return;
+      }
+
       if (
         !safelyValidatePostalCode(
           country.code,
-          data.postalCode,
+          normalizedPostalCode,
         )
       ) {
         context.addIssue({
@@ -304,6 +396,10 @@ export const registrationSchema =
     },
   );
 
+/* =========================================================
+ * REGISTRATION TYPES
+ * ======================================================= */
+
 export type RegistrationFormInput = z.input<
   typeof registrationSchema
 >;
@@ -311,6 +407,10 @@ export type RegistrationFormInput = z.input<
 export type RegistrationFormData = z.output<
   typeof registrationSchema
 >;
+
+/* =========================================================
+ * PASSWORD REQUIREMENTS
+ * ======================================================= */
 
 export type PasswordRequirements = {
   minimumLength: boolean;
@@ -327,10 +427,14 @@ export function getPasswordRequirements(
       password.length >= PASSWORD_MIN_LENGTH,
 
     uppercase:
-      PASSWORD_UPPERCASE_PATTERN.test(password),
+      PASSWORD_UPPERCASE_PATTERN.test(
+        password,
+      ),
 
     number:
-      PASSWORD_NUMBER_PATTERN.test(password),
+      PASSWORD_NUMBER_PATTERN.test(
+        password,
+      ),
 
     specialCharacter:
       PASSWORD_SPECIAL_CHARACTER_PATTERN.test(
@@ -345,8 +449,14 @@ export function isPasswordStrong(
   const requirements =
     getPasswordRequirements(password);
 
-  return Object.values(requirements).every(Boolean);
+  return Object.values(requirements).every(
+    Boolean,
+  );
 }
+
+/* =========================================================
+ * NORMALIZED REGISTRATION DATA
+ * ======================================================= */
 
 export type NormalizedRegistrationData =
   RegistrationFormData & {
@@ -359,7 +469,9 @@ export function normalizeRegistrationData(
   data: RegistrationFormData,
 ): NormalizedRegistrationData {
   const normalizedCountryCode =
-    normalizeCountryCode(data.countryCode);
+    normalizeCountryCode(
+      data.countryCode,
+    );
 
   const country = getCountryByCode(
     normalizedCountryCode,
@@ -379,36 +491,65 @@ export function normalizeRegistrationData(
 
   if (
     !normalizedPhone ||
-    !E164_PHONE_PATTERN.test(normalizedPhone)
+    !E164_PHONE_PATTERN.test(
+      normalizedPhone,
+    ) ||
+    !safelyValidatePhoneNumber(
+      country.code,
+      normalizedPhone,
+    )
   ) {
     throw new Error(
       `Cannot normalize the phone number for ${country.name}.`,
     );
   }
 
+  const normalizedPostalCode =
+    normalizePostalCode(
+      data.postalCode,
+    );
+
+  if (
+    countryRequiresPostalCode(
+      country.code,
+    ) &&
+    !normalizedPostalCode
+  ) {
+    throw new Error(
+      `A postal code is required for ${country.name}.`,
+    );
+  }
+
+  if (
+    !safelyValidatePostalCode(
+      country.code,
+      normalizedPostalCode,
+    )
+  ) {
+    throw new Error(
+      `Cannot normalize the postal code for ${country.name}.`,
+    );
+  }
+
   return {
     ...data,
-
-    firstName: normalizeText(data.firstName),
-
-    lastName: normalizeText(data.lastName),
-
-    countryCode: normalizedCountryCode,
-
-    email: normalizeEmail(data.email),
-
-    city: normalizeText(data.city),
-
-    postalCode: normalizePostalCode(
-      data.postalCode,
+    firstName: normalizeText(
+      data.firstName,
     ),
-
-    address: normalizeText(data.address),
-
+    lastName: normalizeText(
+      data.lastName,
+    ),
+    countryCode:
+      normalizedCountryCode,
+    email: normalizeEmail(data.email),
+    city: normalizeText(data.city),
+    postalCode:
+      normalizedPostalCode,
+    address: normalizeText(
+      data.address,
+    ),
     phone: normalizedPhone,
-
     dialCode: country.dialCode,
-
     countryName: country.name,
   };
 }

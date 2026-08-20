@@ -1,14 +1,18 @@
+import { createHash } from "node:crypto";
+
 import {
+  SessionStatus,
   UserRole,
   UserStatus,
 } from "@prisma/client";
 import type { Metadata } from "next";
+import { cookies } from "next/headers";
 import { redirect } from "next/navigation";
 import type { ReactNode } from "react";
 
 import BankingHeader from "@/components/banking/banking-header";
 import MobileBottomNavigation from "@/components/banking/mobile-bottom-navigation";
-import { getCurrentSession } from "@/lib/auth/session";
+import { prisma } from "@/lib/prisma";
 
 /* =========================================================
  * METADATA
@@ -19,13 +23,17 @@ export const metadata: Metadata = {
     default: "Novera Bank",
     template: "%s | Novera Bank",
   },
+
   description:
     "Secure access to your Novera Bank accounts, transfers, cards and banking services.",
+
   applicationName: "Novera Bank",
+
   robots: {
     index: false,
     follow: false,
     nocache: true,
+
     googleBot: {
       index: false,
       follow: false,
@@ -35,11 +43,23 @@ export const metadata: Metadata = {
 };
 
 /**
- * Banking pages always depend on the current authenticated session.
- * They must never be statically generated or served from a stale cache.
+ * Banking pages depend on the authenticated customer session.
+ * They must never be statically generated or served from cache.
  */
 export const dynamic = "force-dynamic";
 export const revalidate = 0;
+
+/* =========================================================
+ * CONSTANTS
+ * ======================================================= */
+
+const DEFAULT_SESSION_COOKIE_NAME =
+  "novera_session";
+
+const CUSTOMER_ALLOWED_STATUSES = [
+  UserStatus.PENDING_KYC,
+  UserStatus.ACTIVE,
+] as const;
 
 /* =========================================================
  * TYPES
@@ -49,113 +69,214 @@ type BankingLayoutProps = Readonly<{
   children: ReactNode;
 }>;
 
+type BankingCustomer = {
+  id: string;
+  firstName: string;
+  lastName: string;
+  email: string;
+  role: UserRole;
+  status: UserStatus;
+  emailVerifiedAt: Date | null;
+};
+
+/* =========================================================
+ * SESSION HELPERS
+ * ======================================================= */
+
+function getSessionCookieName(): string {
+  return (
+    process.env.SESSION_COOKIE_NAME?.trim() ||
+    DEFAULT_SESSION_COOKIE_NAME
+  );
+}
+
+function normalizeSessionToken(
+  value: string | undefined,
+): string | null {
+  if (!value) {
+    return null;
+  }
+
+  const normalized = value.trim();
+
+  if (
+    normalized.length < 20 ||
+    normalized.length > 1_024
+  ) {
+    return null;
+  }
+
+  return normalized;
+}
+
+function hashSessionToken(
+  rawToken: string,
+): string {
+  return createHash("sha256")
+    .update(rawToken)
+    .digest("hex");
+}
+
+function isAllowedCustomerStatus(
+  status: UserStatus,
+): boolean {
+  return CUSTOMER_ALLOWED_STATUSES.some(
+    (allowedStatus) =>
+      allowedStatus === status,
+  );
+}
+
+/* =========================================================
+ * AUTHENTICATION
+ * ======================================================= */
+
+async function requireBankingCustomer(): Promise<BankingCustomer> {
+  const cookieStore = await cookies();
+
+  const rawToken =
+    normalizeSessionToken(
+      cookieStore.get(
+        getSessionCookieName(),
+      )?.value,
+    );
+
+  if (!rawToken) {
+    redirect("/login");
+  }
+
+  const tokenHash =
+    hashSessionToken(rawToken);
+
+  let session:
+    | {
+        status: SessionStatus;
+        expiresAt: Date;
+        revokedAt: Date | null;
+        user: BankingCustomer;
+      }
+    | null;
+
+  try {
+    session =
+      await prisma.session.findUnique({
+        where: {
+          tokenHash,
+        },
+
+        select: {
+          status: true,
+          expiresAt: true,
+          revokedAt: true,
+
+          user: {
+            select: {
+              id: true,
+              firstName: true,
+              lastName: true,
+              email: true,
+              role: true,
+              status: true,
+              emailVerifiedAt: true,
+            },
+          },
+        },
+      });
+  } catch (error: unknown) {
+    console.error(
+      "[BANKING_LAYOUT_SESSION_DATABASE_ERROR]",
+      error instanceof Error
+        ? {
+            name: error.name,
+            message: error.message,
+            stack:
+              process.env.NODE_ENV ===
+              "development"
+                ? error.stack
+                : undefined,
+          }
+        : error,
+    );
+
+    redirect(
+      "/login?error=service-unavailable",
+    );
+  }
+
+  if (!session) {
+    redirect(
+      "/login?reason=session-not-found",
+    );
+  }
+
+  if (
+    session.status ===
+      SessionStatus.REVOKED ||
+    session.revokedAt
+  ) {
+    redirect(
+      "/login?reason=session-revoked",
+    );
+  }
+
+  if (
+    session.status !==
+      SessionStatus.ACTIVE ||
+    session.expiresAt.getTime() <=
+      Date.now()
+  ) {
+    redirect(
+      "/login?reason=session-expired",
+    );
+  }
+
+  const user = session.user;
+
+  if (
+    user.role !== UserRole.CUSTOMER
+  ) {
+    redirect(
+      "/login?error=unauthorized-role",
+    );
+  }
+
+  if (!user.emailVerifiedAt) {
+    redirect("/verify-email");
+  }
+
+  if (
+    !isAllowedCustomerStatus(
+      user.status,
+    )
+  ) {
+    redirect(
+      "/login?error=account-restricted",
+    );
+  }
+
+  return user;
+}
+
 /* =========================================================
  * LAYOUT
  * ======================================================= */
 
 /**
- * Shared authenticated layout for the Novera Bank customer area.
+ * Shared protected layout for the Novera Bank customer area.
  *
- * Every page created inside `app/(banking)` automatically receives:
+ * Pages inside `app/(banking)` automatically receive:
  *
  * - authenticated customer protection;
  * - verified-email protection;
+ * - ACTIVE and PENDING_KYC status support;
  * - the shared banking header;
- * - the shared mobile bottom navigation;
- * - the common banking background and responsive structure.
- *
- * The `(banking)` route group is not included in public URLs.
- *
- * Examples:
- *
- * app/(banking)/dashboard/page.tsx → /dashboard
- * app/(banking)/accounts/page.tsx  → /accounts
- * app/(banking)/transfer/page.tsx  → /transfer
- * app/(banking)/cards/page.tsx     → /cards
- * app/(banking)/settings/page.tsx  → /settings
- * app/(banking)/kyc/page.tsx       → /kyc
+ * - the mobile bottom navigation;
+ * - the responsive banking shell.
  */
 export default async function BankingLayout({
   children,
 }: BankingLayoutProps) {
-  const authentication = await getCurrentSession(
-    undefined,
-    {
-      /**
-       * Refreshes the session activity timestamp when supported
-       * by the session helper.
-       */
-      touch: true,
-
-      /**
-       * Banking pages must only be accessible after email
-       * verification.
-       */
-      requireVerifiedEmail: true,
-
-      /**
-       * Only customers may access the customer banking area.
-       */
-      allowedRoles: [UserRole.CUSTOMER],
-
-      /**
-       * Customers awaiting identity verification may still access:
-       *
-       * - the dashboard;
-       * - account settings;
-       * - their profile;
-       * - the complete KYC flow.
-       *
-       * Sensitive operations must later require ACTIVE status
-       * directly inside their API routes or server actions.
-       */
-      allowedStatuses: [
-        UserStatus.PENDING_KYC,
-        UserStatus.ACTIVE,
-      ],
-    },
-  );
-
-  /* =======================================================
-   * AUTHENTICATION REDIRECTIONS
-   * ===================================================== */
-
-  if (!authentication.authenticated) {
-    switch (authentication.reason) {
-      case "EMAIL_NOT_VERIFIED":
-        redirect("/verify-email");
-
-      case "INVALID_ROLE":
-        redirect("/login?error=unauthorized-role");
-
-      case "ACCOUNT_RESTRICTED":
-        redirect("/login?error=account-restricted");
-
-      case "SESSION_EXPIRED":
-        redirect("/login?reason=session-expired");
-
-      case "SESSION_REVOKED":
-        redirect("/login?reason=session-revoked");
-
-      case "USER_DELETED":
-        redirect("/login?error=account-unavailable");
-
-      case "DATABASE_ERROR":
-        redirect("/login?error=service-unavailable");
-
-      case "MISSING_TOKEN":
-      case "SESSION_NOT_FOUND":
-      default:
-        redirect("/login");
-    }
-  }
-
-  /*
-   * TypeScript now knows that authentication is successful.
-   * The authenticated user can safely be passed to client UI
-   * components without exposing sensitive session information.
-   */
-  const user = authentication.user;
+  const user =
+    await requireBankingCustomer();
 
   return (
     <div className="min-h-dvh bg-slate-50 text-slate-950 antialiased">
@@ -210,24 +331,10 @@ export default async function BankingLayout({
         />
 
         {/* =================================================
-         * PAGE STRUCTURE
+         * BANKING PAGE CONTENT
          * =============================================== */}
 
         <div className="relative flex min-h-0 flex-1">
-          {/*
-           * The desktop banking sidebar will be inserted here
-           * after `components/banking/banking-sidebar.tsx`
-           * has been created.
-           *
-           * Planned structure:
-           *
-           * <BankingSidebar />
-           *
-           * <div className="min-w-0 flex-1">
-           *   <main>{children}</main>
-           * </div>
-           */}
-
           <div className="relative flex min-w-0 flex-1 flex-col">
             <main
               id="banking-main-content"
@@ -245,7 +352,7 @@ export default async function BankingLayout({
         </div>
 
         {/* =================================================
-         * SHARED MOBILE BOTTOM NAVIGATION
+         * MOBILE BOTTOM NAVIGATION
          * =============================================== */}
 
         <MobileBottomNavigation />

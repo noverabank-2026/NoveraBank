@@ -26,7 +26,7 @@ export default function RegisterPage() {
 
         <section
           aria-labelledby="registration-form-title"
-          className="px-4 pb-[max(24px,env(safe-area-inset-bottom))] pt-5 min-[390px]:px-5"
+          className="px-4 pt-5 pb-[max(24px,env(safe-area-inset-bottom))] min-[390px]:px-5"
         >
           <div className="sr-only">
             <h2 id="registration-form-title">

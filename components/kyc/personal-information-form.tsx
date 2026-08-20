@@ -24,101 +24,129 @@ import {
 } from "react-hook-form";
 import { z } from "zod";
 
+import { SUPPORTED_COUNTRIES } from "@/lib/auth/countries";
 import { cn } from "@/lib/utils";
 
 /* =========================================================
  * CONSTANTS
  * ======================================================= */
 
-export const KYC_COUNTRIES = [
-  { code: "AT", name: "Austria" },
-  { code: "BE", name: "Belgium" },
-  { code: "BG", name: "Bulgaria" },
-  { code: "CA", name: "Canada" },
-  { code: "CN", name: "China" },
-  { code: "HR", name: "Croatia" },
-  { code: "CY", name: "Cyprus" },
-  { code: "CZ", name: "Czech Republic" },
-  { code: "DK", name: "Denmark" },
-  { code: "EE", name: "Estonia" },
-  { code: "FI", name: "Finland" },
-  { code: "FR", name: "France" },
-  { code: "DE", name: "Germany" },
-  { code: "GR", name: "Greece" },
-  { code: "HK", name: "Hong Kong" },
-  { code: "HU", name: "Hungary" },
-  { code: "IS", name: "Iceland" },
-  { code: "IN", name: "India" },
-  { code: "IE", name: "Ireland" },
-  { code: "IT", name: "Italy" },
-  { code: "JP", name: "Japan" },
-  { code: "LV", name: "Latvia" },
-  { code: "LI", name: "Liechtenstein" },
-  { code: "LT", name: "Lithuania" },
-  { code: "LU", name: "Luxembourg" },
-  { code: "MT", name: "Malta" },
-  { code: "MX", name: "Mexico" },
-  { code: "NL", name: "Netherlands" },
-  { code: "NO", name: "Norway" },
-  { code: "PL", name: "Poland" },
-  { code: "PT", name: "Portugal" },
-  { code: "RO", name: "Romania" },
-  { code: "SG", name: "Singapore" },
-  { code: "SK", name: "Slovakia" },
-  { code: "SI", name: "Slovenia" },
-  { code: "KR", name: "South Korea" },
-  { code: "ES", name: "Spain" },
-  { code: "SE", name: "Sweden" },
-  { code: "CH", name: "Switzerland" },
-  { code: "TW", name: "Taiwan" },
-  { code: "GB", name: "United Kingdom" },
-  { code: "US", name: "United States" },
-] as const;
+/**
+ * The KYC country list is derived directly from the registration
+ * country source. Registration and identity verification therefore
+ * always expose exactly the same supported countries.
+ */
+export const KYC_COUNTRIES = SUPPORTED_COUNTRIES.map(
+  (country) => ({
+    code: country.code,
+    name: country.name,
+    flag: country.flag,
+  }),
+);
 
-export const KYC_NATIONALITIES = [
-  { code: "AT", name: "Austrian" },
-  { code: "BE", name: "Belgian" },
-  { code: "BG", name: "Bulgarian" },
-  { code: "CA", name: "Canadian" },
-  { code: "CN", name: "Chinese" },
-  { code: "HR", name: "Croatian" },
-  { code: "CY", name: "Cypriot" },
-  { code: "CZ", name: "Czech" },
-  { code: "DK", name: "Danish" },
-  { code: "EE", name: "Estonian" },
-  { code: "FI", name: "Finnish" },
-  { code: "FR", name: "French" },
-  { code: "DE", name: "German" },
-  { code: "GR", name: "Greek" },
-  { code: "HK", name: "Hong Konger" },
-  { code: "HU", name: "Hungarian" },
-  { code: "IS", name: "Icelandic" },
-  { code: "IN", name: "Indian" },
-  { code: "IE", name: "Irish" },
-  { code: "IT", name: "Italian" },
-  { code: "JP", name: "Japanese" },
-  { code: "LV", name: "Latvian" },
-  { code: "LI", name: "Liechtensteiner" },
-  { code: "LT", name: "Lithuanian" },
-  { code: "LU", name: "Luxembourgish" },
-  { code: "MT", name: "Maltese" },
-  { code: "MX", name: "Mexican" },
-  { code: "NL", name: "Dutch" },
-  { code: "NO", name: "Norwegian" },
-  { code: "PL", name: "Polish" },
-  { code: "PT", name: "Portuguese" },
-  { code: "RO", name: "Romanian" },
-  { code: "SG", name: "Singaporean" },
-  { code: "SK", name: "Slovak" },
-  { code: "SI", name: "Slovenian" },
-  { code: "KR", name: "South Korean" },
-  { code: "ES", name: "Spanish" },
-  { code: "SE", name: "Swedish" },
-  { code: "CH", name: "Swiss" },
-  { code: "TW", name: "Taiwanese" },
-  { code: "GB", name: "British" },
-  { code: "US", name: "American" },
-] as const;
+const NATIONALITY_NAMES: Readonly<
+  Record<string, string>
+> = {
+  AE: "Emirati",
+  AL: "Albanian",
+  AR: "Argentine",
+  AT: "Austrian",
+  AU: "Australian",
+  BA: "Bosnian",
+  BE: "Belgian",
+  BG: "Bulgarian",
+  BO: "Bolivian",
+  BR: "Brazilian",
+  CA: "Canadian",
+  CH: "Swiss",
+  CL: "Chilean",
+  CN: "Chinese",
+  CO: "Colombian",
+  CR: "Costa Rican",
+  CY: "Cypriot",
+  CZ: "Czech",
+  DE: "German",
+  DK: "Danish",
+  EC: "Ecuadorian",
+  EE: "Estonian",
+  ES: "Spanish",
+  FI: "Finnish",
+  FR: "French",
+  GB: "British",
+  GE: "Georgian",
+  GR: "Greek",
+  HK: "Hong Konger",
+  HR: "Croatian",
+  HU: "Hungarian",
+  ID: "Indonesian",
+  IE: "Irish",
+  IL: "Israeli",
+  IN: "Indian",
+  IS: "Icelandic",
+  IT: "Italian",
+  JP: "Japanese",
+  KR: "South Korean",
+  LI: "Liechtensteiner",
+  LT: "Lithuanian",
+  LU: "Luxembourgish",
+  LV: "Latvian",
+  MD: "Moldovan",
+  ME: "Montenegrin",
+  MK: "Macedonian",
+  MT: "Maltese",
+  MX: "Mexican",
+  MY: "Malaysian",
+  NL: "Dutch",
+  NO: "Norwegian",
+  NZ: "New Zealander",
+  PA: "Panamanian",
+  PE: "Peruvian",
+  PH: "Filipino",
+  PL: "Polish",
+  PR: "Puerto Rican",
+  PT: "Portuguese",
+  PY: "Paraguayan",
+  QA: "Qatari",
+  RO: "Romanian",
+  RS: "Serbian",
+  SA: "Saudi",
+  SE: "Swedish",
+  SG: "Singaporean",
+  SI: "Slovenian",
+  SK: "Slovak",
+  TH: "Thai",
+  TR: "Turkish",
+  TW: "Taiwanese",
+  UA: "Ukrainian",
+  US: "American",
+  UY: "Uruguayan",
+  VN: "Vietnamese",
+  XK: "Kosovar",
+};
+
+export const KYC_NATIONALITIES = SUPPORTED_COUNTRIES.map(
+  (country) => ({
+    code: country.code,
+    name:
+      NATIONALITY_NAMES[country.code] ??
+      country.name,
+    flag: country.flag,
+  }),
+);
+
+const KYC_COUNTRY_CODES = new Set(
+  KYC_COUNTRIES.map(
+    (country) => country.code,
+  ),
+);
+
+function isSupportedKycCountryCode(
+  value: string,
+): boolean {
+  return KYC_COUNTRY_CODES.has(
+    value.trim().toUpperCase(),
+  );
+}
 
 /* =========================================================
  * VALIDATION
@@ -281,17 +309,27 @@ function createPersonalInformationSchema(
       nationality: z
         .string()
         .trim()
+        .toUpperCase()
         .length(
           2,
           "Select your nationality.",
+        )
+        .refine(
+          isSupportedKycCountryCode,
+          "Select a nationality supported by Novera Bank.",
         ),
 
       countryOfResidence: z
         .string()
         .trim()
+        .toUpperCase()
         .length(
           2,
           "Select your country of residence.",
+        )
+        .refine(
+          isSupportedKycCountryCode,
+          "Select a country supported by Novera Bank.",
         ),
 
       city: z
@@ -1071,7 +1109,7 @@ export function PersonalInformationForm({
                     key={nationality.code}
                     value={nationality.code}
                   >
-                    {nationality.name}
+                    {nationality.flag} {nationality.name}
                   </option>
                 ),
               )}
@@ -1107,7 +1145,7 @@ export function PersonalInformationForm({
                     key={country.code}
                     value={country.code}
                   >
-                    {country.name}
+                    {country.flag} {country.name}
                   </option>
                 ),
               )}

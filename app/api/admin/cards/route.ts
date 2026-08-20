@@ -1,10 +1,11 @@
 import {
   CardRequestStatus,
   DeliveryStatus,
-  UserRole,
-  UserStatus,
 } from "@prisma/client";
-import { NextRequest, NextResponse } from "next/server";
+import {
+  NextRequest,
+  NextResponse,
+} from "next/server";
 import { ZodError } from "zod";
 
 import {
@@ -13,7 +14,9 @@ import {
 import {
   parseAdminCardRequestListInput,
 } from "@/lib/admin/cards/validation";
-import { getCurrentSession } from "@/lib/auth/session";
+import {
+  requireAdmin,
+} from "@/lib/admin/require-admin";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -64,45 +67,15 @@ function createErrorResponse(
   );
 }
 
-async function requireCardAdministrator() {
-  const authentication =
-    await getCurrentSession(undefined, {
-      touch: true,
-      requireVerifiedEmail: true,
-      allowedRoles: [
-        UserRole.ADMIN,
-        UserRole.OPERATIONS,
-        UserRole.SUPER_ADMIN,
-      ],
-      allowedStatuses: [
-        UserStatus.ACTIVE,
-      ],
-    });
-
-  if (!authentication.authenticated) {
-    return {
-      authenticated: false,
-      response: createErrorResponse(
-        401,
-        "UNAUTHORIZED",
-        "Administrator authentication is required.",
-      ),
-    } as const;
-  }
-
-  return {
-    authenticated: true,
-    user: authentication.user,
-  } as const;
-}
-
 function isValidEnumValue<
   TEnum extends StringEnum,
 >(
   value: string,
   enumObject: TEnum,
 ): value is TEnum[keyof TEnum] {
-  return Object.values(enumObject).includes(
+  return Object.values(
+    enumObject,
+  ).includes(
     value as TEnum[keyof TEnum],
   );
 }
@@ -129,12 +102,15 @@ export async function GET(
   request: NextRequest,
 ): Promise<Response> {
   try {
-    const administrator =
-      await requireCardAdministrator();
-
-    if (!administrator.authenticated) {
-      return administrator.response;
-    }
+    await requireAdmin({
+      permissions: [
+        "ADMIN_DASHBOARD_VIEW",
+      ],
+      requireAllPermissions: true,
+      loginRedirect: "/admin/login",
+      forbiddenRedirect:
+        "/admin/login?error=access-denied",
+    });
 
     const searchParams =
       request.nextUrl.searchParams;
@@ -231,7 +207,17 @@ export async function GET(
 
     console.error(
       "[ADMIN_CARDS_API_LIST_ERROR]",
-      error,
+      error instanceof Error
+        ? {
+            name: error.name,
+            message: error.message,
+            stack:
+              process.env.NODE_ENV ===
+              "development"
+                ? error.stack
+                : undefined,
+          }
+        : error,
     );
 
     return createErrorResponse(
