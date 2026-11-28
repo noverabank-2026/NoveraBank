@@ -7,6 +7,7 @@ import {
 
 import {
   Prisma,
+  SessionStatus,
   UserStatus,
   VerificationStatus,
 } from "@prisma/client";
@@ -17,6 +18,7 @@ import {
 import { z } from "zod";
 
 import { prisma } from "@/lib/prisma";
+import { getSessionCookieName } from "@/lib/auth/session";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -366,13 +368,15 @@ function getSuccessRedirectPath(): string {
 async function verifyUserEmail({
   userId,
   verificationId,
+  registrationToken,
 }: {
   userId: string;
   verificationId: string;
-}): Promise<void> {
+  registrationToken: string | undefined;
+}): Promise<boolean> {
   const verifiedAt = new Date();
 
-  await prisma.$transaction(
+  return prisma.$transaction(
     async (transaction) => {
       const verificationUpdate =
         await transaction.emailVerification.updateMany({
@@ -417,9 +421,11 @@ async function verifyUserEmail({
         },
       });
 
-      await transaction.user.update({
+      const updatedUser = await transaction.user.updateMany({
         where: {
           id: userId,
+          status: UserStatus.PENDING_EMAIL_VERIFICATION,
+          emailVerifiedAt: null,
         },
         data: {
           emailVerifiedAt: verifiedAt,
@@ -428,6 +434,22 @@ async function verifyUserEmail({
           lockedUntil: null,
         },
       });
+      if (updatedUser.count !== 1) {
+        throw new VerifyEmailRouteError({ status: 409, message: "This account cannot be verified. Please contact support." });
+      }
+
+      if (!registrationToken || !/^[a-f0-9]{64}$/.test(registrationToken)) return false;
+      const session = await transaction.session.updateMany({
+        where: {
+          userId,
+          tokenHash: createHash("sha256").update(registrationToken).digest("hex"),
+          status: SessionStatus.REVOKED,
+          revokeReason: "REGISTRATION_PENDING",
+          expiresAt: { gt: verifiedAt },
+        },
+        data: { status: SessionStatus.ACTIVE, revokeReason: null },
+      });
+      return session.count === 1;
     },
     {
       isolationLevel:
@@ -662,21 +684,28 @@ export async function POST(
       );
     }
 
-    await verifyUserEmail({
+    const registrationToken = request.cookies.get("novera_registration")?.value;
+    const signedIn = await verifyUserEmail({
       userId: user.id,
       verificationId:
         verification.id,
+      registrationToken,
     });
 
-    return jsonResponse(
+    const response = jsonResponse(
       {
         success: true,
         message:
           "Your email address has been verified successfully.",
-        redirectTo: getSuccessRedirectPath(),
+        redirectTo: signedIn ? "/kyc" : "/login",
       },
       200,
     );
+    if (signedIn && registrationToken) {
+      response.cookies.set({ name: getSessionCookieName(), value: registrationToken, httpOnly: true, secure: process.env.NODE_ENV === "production", sameSite: "lax", path: "/", maxAge: 24 * 60 * 60 });
+    }
+    response.cookies.delete("novera_registration");
+    return response;
   } catch (error) {
     if (
       error instanceof VerifyEmailRouteError

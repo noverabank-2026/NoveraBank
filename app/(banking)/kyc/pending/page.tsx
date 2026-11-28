@@ -22,7 +22,7 @@ export default function PendingPage() {
         pollInterval={15000}
         autoRedirectOnApproved={false}
         onApproved={() => {
-          router.replace("/kyc/verified");
+          router.replace("/dashboard");
         }}
       />
     </KycLayout>

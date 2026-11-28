@@ -102,9 +102,11 @@ async function handleSave(request: Request): Promise<Response> {
       });
     }
 
-    const validation = kycPersonalInformationSchema.safeParse(
-      normalizeBody(rawBody),
-    );
+    const normalizedBody = normalizeBody(rawBody);
+    if (!isRecord(rawBody) || !("phone" in rawBody)) {
+      normalizedBody.phone = user.phone;
+    }
+    const validation = kycPersonalInformationSchema.safeParse(normalizedBody);
 
     if (!validation.success) {
       throw new KycApiError({

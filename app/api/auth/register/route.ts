@@ -3,10 +3,12 @@ import "server-only";
 import {
   createHash,
   randomInt,
+  randomBytes,
 } from "node:crypto";
 
 import {
   Prisma,
+  SessionStatus,
   UserRole,
   UserStatus,
   VerificationStatus,
@@ -866,6 +868,7 @@ async function createRegistration({
   passwordHash,
   verificationCodeHash,
   verificationExpiresAt,
+  registrationTokenHash,
   ipAddress,
   userAgent,
 }: {
@@ -881,6 +884,7 @@ async function createRegistration({
   passwordHash: string;
   verificationCodeHash: string;
   verificationExpiresAt: Date;
+  registrationTokenHash: string;
   ipAddress: string | null;
   userAgent: string | null;
 }): Promise<CreatedRegistration> {
@@ -943,6 +947,15 @@ async function createRegistration({
               expiresAt:
                 verificationExpiresAt,
               verifiedAt: null,
+            },
+          },
+
+          sessions: {
+            create: {
+              tokenHash: registrationTokenHash,
+              status: SessionStatus.REVOKED,
+              revokeReason: "REGISTRATION_PENDING",
+              expiresAt: new Date(Date.now() + 24 * 60 * 60 * 1000),
             },
           },
 
@@ -1203,6 +1216,7 @@ export async function POST(
         verificationExpiryMinutes,
       );
 
+    const registrationToken = randomBytes(32).toString("hex");
     const registration =
       await createRegistration({
         firstName,
@@ -1217,6 +1231,7 @@ export async function POST(
         passwordHash,
         verificationCodeHash,
         verificationExpiresAt,
+        registrationTokenHash: createHash("sha256").update(registrationToken).digest("hex"),
         ipAddress:
           getClientIpAddress(request),
         userAgent:
@@ -1239,7 +1254,7 @@ export async function POST(
       );
     }
 
-    return jsonResponse(
+    const response = jsonResponse(
       {
         success: true,
         message: emailSent
@@ -1259,6 +1274,16 @@ export async function POST(
       },
       201,
     );
+    response.cookies.set({
+      name: "novera_registration",
+      value: registrationToken,
+      httpOnly: true,
+      secure: process.env.NODE_ENV === "production",
+      sameSite: "lax",
+      path: "/",
+      maxAge: 24 * 60 * 60,
+    });
+    return response;
   } catch (error) {
     if (
       error instanceof

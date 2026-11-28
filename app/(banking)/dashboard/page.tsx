@@ -1,4 +1,6 @@
 import type { Metadata } from "next";
+import { UserStatus } from "@prisma/client";
+import { redirect } from "next/navigation";
 
 import DashboardContent from "@/components/dashboard/dashboard-content";
 import {
@@ -29,6 +31,10 @@ export const revalidate = 0;
 export default async function DashboardPage() {
   const authenticatedUser =
     await requireKycUser();
+
+  if (authenticatedUser.status !== UserStatus.ACTIVE) {
+    redirect("/kyc");
+  }
 
   const dashboard =
     await getDashboardData({
