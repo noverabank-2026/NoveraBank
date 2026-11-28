@@ -51,7 +51,7 @@ export function SpendingOverview() {
   return (
     <section
       aria-labelledby="spending-overview-title"
-      className="px-3 pt-5"
+      className="w-full pt-2"
     >
       <div
         className={[

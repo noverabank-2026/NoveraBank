@@ -112,7 +112,7 @@ export function FeatureGrid() {
   return (
     <section
       aria-labelledby="home-features-title"
-      className="relative z-30 -mt-[58px] px-3"
+      className="relative z-30 -mt-[58px] w-full"
     >
       <h2
         id="home-features-title"
@@ -123,7 +123,7 @@ export function FeatureGrid() {
 
       <div
         className={[
-          "mx-auto w-full max-w-[406px]",
+          "w-full",
           "overflow-hidden rounded-[22px]",
           "border border-slate-200/90",
           "bg-white",

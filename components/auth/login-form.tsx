@@ -587,6 +587,8 @@ export function LoginForm({
     >
       <form
         noValidate
+        method="post"
+        action={endpoint}
         onSubmit={handleNativeSubmit}
         className={cn(
           "w-full",

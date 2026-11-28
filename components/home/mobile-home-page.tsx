@@ -25,7 +25,7 @@ export function MobileHomePage() {
 
         <div
           aria-hidden="true"
-          className="h-[112px] bg-white"
+          className="h-[max(76px,calc(68px+env(safe-area-inset-bottom)))] bg-white"
         />
 
         <HomeBottomNavigation />

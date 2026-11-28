@@ -73,7 +73,7 @@ export function DownloadBanner() {
   return (
     <section
       aria-labelledby="download-banner-title"
-      className="px-3 pt-5"
+      className="w-full pt-2"
     >
       <div
         className={[
