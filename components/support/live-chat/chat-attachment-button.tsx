@@ -16,8 +16,8 @@ import type {
   SupportUploadResult,
 } from "@/lib/support/types";
 import {
-  validateSupportUpload,
-} from "@/lib/support/upload";
+  validateClientSupportUpload,
+} from "@/lib/support/upload-client";
 
 type ChatAttachmentButtonProps = {
   disabled?: boolean;
@@ -46,7 +46,7 @@ export default function ChatAttachmentButton({
       return;
     }
 
-    validateSupportUpload({
+    validateClientSupportUpload({
       name: file.name,
       type: file.type,
       size: file.size,
